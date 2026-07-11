@@ -80,6 +80,13 @@ TWILIO_PHONE_NUMBER = os.getenv("TWILIO_PHONE_NUMBER", "")
 TWILIO_API_BASE_URL = os.getenv(
     "TWILIO_API_BASE_URL", "https://api.twilio.com/2010-04-01"
 ).rstrip("/")
+ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "")
+ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM")
+ELEVENLABS_MODEL_ID = os.getenv("ELEVENLABS_MODEL_ID", "eleven_turbo_v2_5")
+ELEVENLABS_TTS_URL = os.getenv(
+    "ELEVENLABS_TTS_URL", "https://api.elevenlabs.io/v1/text-to-speech"
+)
+VOICE_AUDIO_DIR = Path(os.getenv("CONSIERGE_AUDIO_DIR", str(DB_PATH.parent / "audio")))
 GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
 GOOGLE_OAUTH_CLIENT_SECRET = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
 GOOGLE_OAUTH_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -929,22 +936,67 @@ def twiml_escape(text: str) -> str:
     )
 
 
+def synthesize_speech(text: str) -> str | None:
+    """Render text with ElevenLabs and return a public audio URL, or None."""
+    if not ELEVENLABS_API_KEY or not text.strip():
+        return None
+    digest = hashlib.sha256(
+        f"{ELEVENLABS_VOICE_ID}|{ELEVENLABS_MODEL_ID}|{text}".encode()
+    ).hexdigest()[:40]
+    filename = digest + ".mp3"
+    target = VOICE_AUDIO_DIR / filename
+    if not target.exists():
+        try:
+            VOICE_AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+            request = urllib.request.Request(
+                f"{ELEVENLABS_TTS_URL}/{ELEVENLABS_VOICE_ID}?output_format=mp3_22050_32",
+                method="POST",
+                headers={
+                    "xi-api-key": ELEVENLABS_API_KEY,
+                    "Content-Type": "application/json",
+                },
+                data=safe_json(
+                    {"text": text[:900], "model_id": ELEVENLABS_MODEL_ID}
+                ).encode(),
+            )
+            with urllib.request.urlopen(request, timeout=9) as response:
+                audio = response.read()
+            if not audio:
+                return None
+            target.write_bytes(audio)
+            now = time.time()
+            for stale in VOICE_AUDIO_DIR.glob("*.mp3"):
+                if now - stale.stat().st_mtime > 86400:
+                    stale.unlink(missing_ok=True)
+        except Exception:
+            return None
+    return PUBLIC_BASE_URL + "api/audio/" + filename
+
+
+def twiml_speak(text: str) -> str:
+    audio_url = synthesize_speech(text)
+    if audio_url:
+        return f"<Play>{twiml_escape(audio_url)}</Play>"
+    return f'<Say voice="Polly.Joanna-Neural">{twiml_escape(text)}</Say>'
+
+
 def twiml_gather(text: str) -> str:
     action = PUBLIC_BASE_URL + "api/twilio/turn"
     return (
         '<?xml version="1.0" encoding="UTF-8"?><Response>'
-        f'<Say voice="Polly.Joanna">{twiml_escape(text)}</Say>'
-        f'<Gather input="speech" action="{twiml_escape(action)}" method="POST" '
+        + twiml_speak(text)
+        + f'<Gather input="speech" action="{twiml_escape(action)}" method="POST" '
         'speechTimeout="auto" language="en-US"/>'
-        '<Say voice="Polly.Joanna">Call Consierge back whenever you need me. Goodbye.</Say>'
-        "</Response>"
+        + twiml_speak("Call Consierge back whenever you need me. Goodbye.")
+        + "</Response>"
     )
 
 
 def twiml_hangup(text: str) -> str:
     return (
         '<?xml version="1.0" encoding="UTF-8"?><Response>'
-        f'<Say voice="Polly.Joanna">{twiml_escape(text)}</Say><Hangup/></Response>'
+        + twiml_speak(text)
+        + "<Hangup/></Response>"
     )
 
 
@@ -1244,6 +1296,8 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_proof()
         elif path == "/connect/callback":
             self.handle_composio_callback(query)
+        elif path.startswith("/audio/"):
+            self.handle_voice_audio(path.rsplit("/", 1)[-1])
         elif path == "/auth/google":
             self.handle_google_login()
         elif path == "/auth/google/callback":
@@ -1295,6 +1349,22 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_call(data)
         else:
             self.json_response(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+
+    def handle_voice_audio(self, filename: str) -> None:
+        if not re.fullmatch(r"[0-9a-f]{40}\.mp3", filename):
+            self.json_response(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+            return
+        target = VOICE_AUDIO_DIR / filename
+        try:
+            audio = target.read_bytes()
+        except OSError:
+            self.json_response(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+            return
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "audio/mpeg")
+        self.send_header("Content-Length", str(len(audio)))
+        self.end_headers()
+        self.wfile.write(audio)
 
     def handle_google_login(self) -> None:
         if not GOOGLE_OAUTH_CLIENT_ID or not GOOGLE_OAUTH_CLIENT_SECRET:

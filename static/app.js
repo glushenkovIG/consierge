@@ -162,6 +162,7 @@
     const hour = new Date().getHours();
     $("#day-part").textContent = hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
     if (state.user?.phone && !$("#call-phone").value) $("#call-phone").value = state.user.phone;
+    updateCallPanel();
   }
 
   function openAuth(mode = "register", pendingAction = null) {
@@ -630,16 +631,68 @@
     }
   }
 
+  function updateCallPanel() {
+    const verified = Boolean(state.user?.phone_verified);
+    const codeRow = $("#call-code-row");
+    const hint = $("#call-verify-hint");
+    const button = $("#call-form button[type='submit'] span");
+    if (verified) {
+      codeRow.hidden = true;
+      hint.hidden = true;
+      if (button) button.textContent = "Call me";
+      if (state.user?.phone) $("#call-phone").value = state.user.phone;
+    } else {
+      hint.hidden = false;
+      if (button) button.textContent = codeRow.hidden ? "Verify my number" : "Confirm code";
+    }
+  }
+
   async function requestCall(form) {
     const phone = $("#call-phone").value.trim();
     const button = $("button[type='submit']", form);
     if (!phone) return;
+    const verified = Boolean(state.user?.phone_verified);
+    const codeRow = $("#call-code-row");
+
+    if (!verified && codeRow.hidden) {
+      setBusy(button, true, "Calling with your code…");
+      try {
+        const data = await api("phone/verify", { method: "POST", body: JSON.stringify({ phone }) });
+        codeRow.hidden = false;
+        $("#call-code").focus();
+        toast(data.message || "Answer the verification call and enter the six-digit code.", "success", 9000);
+      } catch (error) {
+        toast(error.message, "error", 8000);
+      } finally {
+        setBusy(button, false);
+        updateCallPanel();
+      }
+      return;
+    }
+
+    if (!verified) {
+      const code = $("#call-code").value.trim();
+      if (!code) { toast("Enter the six-digit code from the call.", "error"); return; }
+      setBusy(button, true, "Confirming…");
+      try {
+        const data = await api("phone/confirm", { method: "POST", body: JSON.stringify({ code }) });
+        if (data.user) state.user = data.user;
+        $("#call-code").value = "";
+        toast(data.message || "Your number is verified.", "success", 7000);
+      } catch (error) {
+        toast(error.message, "error", 8000);
+      } finally {
+        setBusy(button, false);
+        updateCallPanel();
+      }
+      return;
+    }
+
     setBusy(button, true, "Requesting call…");
     track("call_requested_client");
     try {
       const data = await api("call", { method: "POST", body: JSON.stringify({ phone }) });
       toast(data.message || (data.status === "queued" ? "Your Consierge call is queued." : "Your call request has been received."), "success", 7000);
-      form.reset();
       loadEvents();
       loadCalls();
     } catch (error) {

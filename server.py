@@ -229,6 +229,15 @@ def init_db() -> None:
         columns = {row["name"] for row in db.execute("PRAGMA table_info(users)")}
         if "phone" not in columns:
             db.execute("ALTER TABLE users ADD COLUMN phone TEXT")
+        if "phone_verified_at" not in columns:
+            db.execute("ALTER TABLE users ADD COLUMN phone_verified_at TEXT")
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS phone_verifications ("
+            "user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,"
+            "phone TEXT NOT NULL, code_hash TEXT NOT NULL,"
+            "attempts INTEGER NOT NULL DEFAULT 0,"
+            "expires_at INTEGER NOT NULL, created_at TEXT NOT NULL)"
+        )
         payment_columns = {
             row["name"] for row in db.execute("PRAGMA table_info(payments)")
         }
@@ -1010,6 +1019,22 @@ def twiml_hangup(text: str) -> str:
     )
 
 
+def place_verification_call(phone: str, code: str) -> None:
+    spoken = ", ".join(code)
+    message = (
+        f"Hello, this is Consierge. Your verification code is {spoken}. "
+        f"Again, your code is {spoken}. Goodbye."
+    )
+    twilio_request(
+        "/Calls.json",
+        {
+            "To": phone,
+            "From": TWILIO_PHONE_NUMBER,
+            "Twiml": f'<Response><Say voice="Polly.Ruth-Generative">{twiml_escape(message)}</Say></Response>',
+        },
+    )
+
+
 def record_call_turn(
     user_id: str, call_id: str, provider: str, transcript: str, reply: str, hermes_used: bool
 ) -> None:
@@ -1276,13 +1301,15 @@ class Handler(BaseHTTPRequestHandler):
             "activated_at": user["activated_at"],
             "activated": bool(user["activated_at"]),
             "phone": user["phone"],
+            "phone_verified": bool(user["phone_verified_at"]),
             "integrations": integrations,
             "paid_cents": paid,
             "founding_access": self.entitlement_payload(entitlement),
             "call_available": bool(
-                AGENTPHONE_API_KEY
-                and AGENTPHONE_AGENT_ID
-                and AGENTPHONE_NUMBER_ID
+                (
+                    twilio_configured()
+                    or (AGENTPHONE_API_KEY and AGENTPHONE_AGENT_ID and AGENTPHONE_NUMBER_ID)
+                )
                 and self.has_active_entitlement(user["id"])
             ),
         }
@@ -1375,6 +1402,10 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_checkout_verify(data)
         elif path == "/call":
             self.handle_call(data)
+        elif path == "/phone/verify":
+            self.handle_phone_verify(data)
+        elif path == "/phone/confirm":
+            self.handle_phone_confirm(data)
         else:
             self.json_response(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
@@ -1876,6 +1907,119 @@ class Handler(BaseHTTPRequestHandler):
         log_event("integration_connected", user_id=user_id, details={"provider": provider})
         self.redirect(PUBLIC_BASE_URL + "?connected=" + urllib.parse.quote(provider))
 
+    def handle_phone_verify(self, data: dict[str, Any]) -> None:
+        user = self.require_user()
+        if not user:
+            return
+        if self.rate_limited(f"phone_verify:{user['id']}", 3, 3600):
+            self.json_response(
+                HTTPStatus.TOO_MANY_REQUESTS,
+                {"error": "Verification limit reached; try again in an hour"},
+            )
+            return
+        phone = normalize_phone(str(data.get("phone", "")))
+        if not phone:
+            self.json_response(
+                HTTPStatus.BAD_REQUEST,
+                {"error": "Use an international phone number, for example +33612345678"},
+            )
+            return
+        if not twilio_configured():
+            self.json_response(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {"error": "Phone verification is being configured"},
+            )
+            return
+        with connect_db() as db:
+            taken = db.execute(
+                "SELECT 1 FROM users WHERE phone=? AND phone_verified_at IS NOT NULL "
+                "AND id != ?",
+                (phone, user["id"]),
+            ).fetchone()
+        if taken:
+            self.json_response(
+                HTTPStatus.CONFLICT,
+                {"error": "This number is already linked to another account"},
+            )
+            return
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        salt = APP_SECRET.encode()
+        code_hash = hashlib.sha256(salt + code.encode() + phone.encode()).hexdigest()
+        try:
+            place_verification_call(phone, code)
+        except Exception:
+            self.json_response(
+                HTTPStatus.BAD_GATEWAY,
+                {"error": "The verification call could not be placed"},
+            )
+            return
+        with connect_db() as db:
+            db.execute(
+                "INSERT INTO phone_verifications(user_id,phone,code_hash,attempts,expires_at,created_at) "
+                "VALUES(?,?,?,0,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+                "phone=excluded.phone, code_hash=excluded.code_hash, attempts=0, "
+                "expires_at=excluded.expires_at, created_at=excluded.created_at",
+                (user["id"], phone, code_hash, int(time.time()) + 600, now_iso()),
+            )
+        log_event("phone_verification_started", user_id=user["id"])
+        self.json_response(
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "message": f"Consierge is calling {phone} with your six-digit code.",
+            },
+        )
+
+    def handle_phone_confirm(self, data: dict[str, Any]) -> None:
+        user = self.require_user()
+        if not user:
+            return
+        code = re.sub(r"\D", "", str(data.get("code", "")))[:6]
+        with connect_db() as db:
+            row = db.execute(
+                "SELECT * FROM phone_verifications WHERE user_id=?", (user["id"],)
+            ).fetchone()
+        if not row or row["expires_at"] < int(time.time()) or row["attempts"] >= 5:
+            self.json_response(
+                HTTPStatus.BAD_REQUEST,
+                {"error": "Request a new verification code", "code": "verification_expired"},
+            )
+            return
+        salt = APP_SECRET.encode()
+        expected = hashlib.sha256(salt + code.encode() + row["phone"].encode()).hexdigest()
+        if not code or not hmac.compare_digest(expected, row["code_hash"]):
+            with connect_db() as db:
+                db.execute(
+                    "UPDATE phone_verifications SET attempts=attempts+1 WHERE user_id=?",
+                    (user["id"],),
+                )
+            self.json_response(HTTPStatus.BAD_REQUEST, {"error": "That code does not match"})
+            return
+        verified_at = now_iso()
+        with connect_db() as db:
+            taken = db.execute(
+                "SELECT 1 FROM users WHERE phone=? AND phone_verified_at IS NOT NULL AND id != ?",
+                (row["phone"], user["id"]),
+            ).fetchone()
+            if taken:
+                self.json_response(
+                    HTTPStatus.CONFLICT,
+                    {"error": "This number is already linked to another account"},
+                )
+                return
+            db.execute(
+                "UPDATE users SET phone=?, phone_verified_at=? WHERE id=?",
+                (row["phone"], verified_at, user["id"]),
+            )
+            db.execute("DELETE FROM phone_verifications WHERE user_id=?", (user["id"],))
+        log_event("phone_verified", user_id=user["id"])
+        with connect_db() as db:
+            refreshed = db.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
+        self.json_response(
+            HTTPStatus.OK,
+            {"ok": True, "message": "Your number is verified.", "user": self.user_payload(refreshed)},
+        )
+
     def handle_call(self, data: dict[str, Any]) -> None:
         user = self.require_user()
         if not user:
@@ -1888,13 +2032,26 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self.require_active_entitlement(user):
             return
-        phone = normalize_phone(str(data.get("phone") or user["phone"] or ""))
-        if not phone:
+        if not user["phone_verified_at"] or not user["phone"]:
             self.json_response(
-                HTTPStatus.BAD_REQUEST,
-                {"error": "Use an international phone number, for example +33612345678"},
+                HTTPStatus.FORBIDDEN,
+                {
+                    "error": "Verify your phone number first so Consierge only calls you",
+                    "code": "phone_verification_required",
+                },
             )
             return
+        requested = normalize_phone(str(data.get("phone") or user["phone"]))
+        if requested != user["phone"]:
+            self.json_response(
+                HTTPStatus.FORBIDDEN,
+                {
+                    "error": "Consierge only calls your verified number; verify a new number to change it",
+                    "code": "phone_verification_required",
+                },
+            )
+            return
+        phone = user["phone"]
         if not twilio_configured() and not all(
             (AGENTPHONE_API_KEY, AGENTPHONE_AGENT_ID, AGENTPHONE_NUMBER_ID)
         ):
@@ -2003,7 +2160,8 @@ class Handler(BaseHTTPRequestHandler):
             with connect_db() as db:
                 placeholders = ",".join("?" for _ in candidate_phones)
                 user = db.execute(
-                    f"SELECT * FROM users WHERE phone IN ({placeholders}) LIMIT 1",
+                    f"SELECT * FROM users WHERE phone IN ({placeholders}) "
+                    "AND phone_verified_at IS NOT NULL LIMIT 1",
                     candidate_phones,
                 ).fetchone()
         if not user:
@@ -2115,7 +2273,8 @@ class Handler(BaseHTTPRequestHandler):
             with connect_db() as db:
                 placeholders = ",".join("?" for _ in candidate_phones)
                 user = db.execute(
-                    f"SELECT * FROM users WHERE phone IN ({placeholders}) LIMIT 1",
+                    f"SELECT * FROM users WHERE phone IN ({placeholders}) "
+                    "AND phone_verified_at IS NOT NULL LIMIT 1",
                     candidate_phones,
                 ).fetchone()
         if event == "agent.call_ended":

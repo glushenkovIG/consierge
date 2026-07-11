@@ -780,6 +780,9 @@ class TwilioVoiceTest(unittest.TestCase):
                 "SELECT id FROM users WHERE email='twilio-tester@consierge.test'"
             ).fetchone()[0]
             db.execute(
+                "UPDATE users SET phone_verified_at=? WHERE id=?", (now, user_id)
+            )
+            db.execute(
                 "INSERT INTO entitlements("
                 "user_id,offer_id,source_payment_reference,status,starts_at,ends_at,"
                 "created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",

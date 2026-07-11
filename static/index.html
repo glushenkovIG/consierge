@@ -387,7 +387,9 @@
             <div><span class="panel-kicker">Phone-first preview</span><h2 id="call-title">Have Consierge call you.</h2><p>Available after your first live briefing. Text briefing remains available at all times.</p></div>
             <form class="call-form" id="call-form">
               <div><label for="call-phone">Phone number, including country code</label><input id="call-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="+33 6 12 34 56 78" required></div>
+              <div id="call-code-row" hidden><label for="call-code">Six-digit code from the verification call</label><input id="call-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"></div>
               <button class="button button-dark" type="submit"><span>Call me</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3H3v3c0 6.1 4.9 11 11 11h3v-3l-4-2-2 2c-2.2-.9-4.1-2.8-5-5l2-2-2-4Z"/></svg></button>
+              <small id="call-verify-hint" hidden>Consierge calls your number once to confirm you own it. Inbound recognition and callbacks work only on verified numbers.</small>
             </form>
           </div>
           <div class="call-history" id="call-history" hidden>

@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#10251f">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
+    <meta name="description" content="Consierge is a trusted, situationally aware, phone-first agent designed for a lifetime of service.">
+    <meta property="og:title" content="Consierge — Private intelligence, at your service">
+    <meta property="og:description" content="One trusted call. The right context. Every action under your control.">
+    <meta property="og:type" content="website">
+    <meta property="og:image" content="https://www.undistracted.one/consierge/social-card.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+    <title>Consierge — Private intelligence, at your service</title>
+    <link rel="icon" href="./mark.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="./styles.css">
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <div class="site-shell" id="public-site">
+      <header class="site-header" id="site-header">
+        <a class="brand" href="#top" aria-label="Consierge home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 40 40" role="img"><path d="M28.8 10.5a13.1 13.1 0 1 0 0 19"/><path d="M25.8 14.5a8.2 8.2 0 1 0 0 11"/></svg>
+          </span>
+          <span>Consierge</span>
+        </a>
+
+        <nav class="desktop-nav" aria-label="Primary navigation">
+          <a href="#experience">Experience</a>
+          <a href="#trust">Trust</a>
+          <a href="#continuity">Continuity</a>
+          <a href="#access">Founding access</a>
+        </nav>
+
+        <div class="header-actions">
+          <button class="text-button js-open-auth" data-mode="login" type="button">Sign in</button>
+          <button class="button button-small button-dark js-open-auth" data-mode="register" type="button">Create account</button>
+        </div>
+      </header>
+
+      <main id="main">
+        <section class="hero" id="top" aria-labelledby="hero-title">
+          <div class="hero-atmosphere" aria-hidden="true">
+            <div class="halo halo-one"></div>
+            <div class="halo halo-two"></div>
+          </div>
+
+          <div class="hero-copy reveal">
+            <p class="eyebrow"><span class="status-dot"></span> Private intelligence, at your service</p>
+            <h1 id="hero-title">The one call that knows what matters <em>now.</em></h1>
+            <p class="hero-lede">Consierge is a trusted, situationally aware, phone-first agent for people whose lives do not fit into apps. It understands your world, prepares the next move, and keeps you in control.</p>
+            <div class="hero-ctas">
+              <button class="button button-primary button-large js-open-auth" data-mode="register" type="button">
+                Begin private setup
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11M11 5l5 5-5 5"/></svg>
+              </button>
+              <a class="button button-quiet button-large" href="#experience">See the experience</a>
+            </div>
+            <div class="hero-assurance" aria-label="Service principles">
+              <span><svg viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9 3 3 7-7"/></svg>You approve every action</span>
+              <span><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.5 14 5v4.2c0 3-2.1 5.3-5 6.3-2.9-1-5-3.3-5-6.3V5l5-2.5Z"/></svg>Built for lasting trust</span>
+            </div>
+          </div>
+
+          <div class="hero-product reveal" data-delay="1">
+            <div class="orbit orbit-outer" aria-hidden="true"></div>
+            <div class="orbit orbit-inner" aria-hidden="true"></div>
+            <div class="phone-frame">
+              <div class="phone-sensor" aria-hidden="true"></div>
+              <div class="phone-screen">
+                <div class="phone-topline">
+                  <span>9:41</span>
+                  <span class="phone-icons" aria-hidden="true">● ︽</span>
+                </div>
+                <div class="preview-label"><span class="live-pulse"></span> Illustrative briefing</div>
+                <div class="briefing-greeting">
+                  <span class="briefing-date">SATURDAY · PARIS</span>
+                  <h2>Good afternoon.</h2>
+                  <p>Two things deserve your attention before dinner.</p>
+                </div>
+                <div class="brief-card brief-card-priority">
+                  <div class="brief-icon"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12v10H4zM4 7l6 4 6-4"/></svg></div>
+                  <div>
+                    <span class="card-kicker">Time-sensitive</span>
+                    <strong>The London departure moved forward.</strong>
+                    <p>Your driver and calendar are ready to update.</p>
+                  </div>
+                </div>
+                <div class="brief-card">
+                  <div class="brief-icon"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v16M4 8l6-6 6 6"/></svg></div>
+                  <div>
+                    <span class="card-kicker">Prepared</span>
+                    <strong>A concise note for tonight’s host.</strong>
+                    <p>Based on your last conversation and shared context.</p>
+                  </div>
+                </div>
+                <div class="approval-tray">
+                  <span>Nothing changes without you</span>
+                  <span class="preview-button" aria-hidden="true">Review 2 actions</span>
+                </div>
+                <div class="phone-home" aria-hidden="true"></div>
+              </div>
+            </div>
+            <div class="context-chip chip-calendar" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 2v4M16 2v4M5 9h14"/></svg>
+              <span><small>Calendar</small>Context received</span>
+            </div>
+            <div class="context-chip chip-weather" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M7 17h10a4 4 0 0 0 .4-8 6 6 0 0 0-11.2 2A3 3 0 0 0 7 17Z"/></svg>
+              <span><small>Conditions</small>Light rain at 18:40</span>
+            </div>
+          </div>
+
+          <div class="hero-scroll" aria-hidden="true"><span></span>Thoughtful by design</div>
+        </section>
+
+        <section class="manifesto band-dark" aria-label="Consierge promise">
+          <p class="manifesto-mark" aria-hidden="true">C</p>
+          <div class="manifesto-copy reveal">
+            <p class="eyebrow eyebrow-light">A different relationship with technology</p>
+            <blockquote>“Not another assistant to manage. A private service that learns how you live.”</blockquote>
+            <p>Consierge is being designed for continuity measured in decades—not product cycles.</p>
+          </div>
+        </section>
+
+        <section class="experience section" id="experience" aria-labelledby="experience-title">
+          <div class="section-heading reveal">
+            <p class="eyebrow">One conversation, full context</p>
+            <h2 id="experience-title">Speak naturally.<br><em>Move deliberately.</em></h2>
+            <p>Ask once. Consierge assembles the relevant signals, distinguishes fact from inference, and returns a calm, actionable briefing.</p>
+          </div>
+
+          <div class="experience-grid">
+            <article class="experience-card card-call reveal">
+              <div class="card-number">01</div>
+              <div class="call-visual" aria-label="Illustration of a call with Consierge">
+                <div class="caller-mark">C</div>
+                <span>Consierge</span>
+                <strong>00:42</strong>
+                <div class="sound-wave" aria-hidden="true">
+                  <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                </div>
+              </div>
+              <div>
+                <h3>Call from anywhere</h3>
+                <p>No dashboards required. Start with a familiar phone call or write when silence suits you.</p>
+              </div>
+            </article>
+
+            <article class="experience-card card-context reveal" data-delay="1">
+              <div class="card-number">02</div>
+              <div class="context-visual" aria-hidden="true">
+                <div class="context-core"><span>C</span></div>
+                <span class="node node-one">CAL</span>
+                <span class="node node-two">MAIL</span>
+                <span class="node node-three">LIVE</span>
+                <span class="node node-four">MEM</span>
+              </div>
+              <div>
+                <h3>Context, only when relevant</h3>
+                <p>With your permission, connected calendars and inboxes become useful context—not a reason to surrender control.</p>
+              </div>
+            </article>
+
+            <article class="experience-card card-approval reveal" data-delay="2">
+              <div class="card-number">03</div>
+              <div class="approval-visual">
+                <span class="approval-kicker">Proposed action</span>
+                <strong>Move departure to 16:10</strong>
+                <small>Calendar · Driver · Travel party</small>
+                <div class="approval-buttons" aria-hidden="true"><span>Decline</span><span>Approve</span></div>
+              </div>
+              <div>
+                <h3>Nothing moves without you</h3>
+                <p>Read-only by default. Every consequential action is proposed, explained, and held for approval.</p>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section class="live-awareness section section-sage" aria-labelledby="awareness-title">
+          <div class="awareness-copy reveal">
+            <p class="eyebrow">Situational awareness</p>
+            <h2 id="awareness-title">The difference is <em>right now.</em></h2>
+            <p>A useful answer changes with time, place, people, commitments, and what just happened. Consierge is built to gather those signals at the moment of need.</p>
+            <ul class="signal-list">
+              <li><span>01</span><div><strong>Current, not merely remembered</strong><p>Live conditions can be checked before a recommendation is made.</p></div></li>
+              <li><span>02</span><div><strong>Relevant, not exhaustive</strong><p>You see what changes the decision, with sources and uncertainty made clear.</p></div></li>
+              <li><span>03</span><div><strong>Personal, not presumptive</strong><p>Preferences help shape options; they never silently authorize an action.</p></div></li>
+            </ul>
+          </div>
+
+          <div class="awareness-console reveal" data-delay="1" aria-label="Illustrative situational briefing">
+            <div class="console-bar">
+              <div><span class="console-light"></span> Live context preview</div>
+              <span>14:32 CET</span>
+            </div>
+            <div class="console-query">“Can I still make the opening in Geneva tonight?”</div>
+            <div class="console-trace">
+              <div class="trace-item"><span class="trace-state">01</span><p><strong>Calendar checked</strong><small>Last commitment ends 16:00</small></p><em>Relevant</em></div>
+              <div class="trace-item"><span class="trace-state">02</span><p><strong>Route conditions checked</strong><small>Road delay +18 min · live signal</small></p><em>Live</em></div>
+              <div class="trace-item"><span class="trace-state">03</span><p><strong>Travel preference applied</strong><small>Carry-on only · remembered preference</small></p><em>Private</em></div>
+            </div>
+            <div class="console-answer">
+              <span>Briefing</span>
+              <p>Yes—with a 16:18 departure and the 17:02 train. You would arrive 22 minutes before doors close.</p>
+              <div class="confidence-row"><span>Confidence</span><div><i style="width:88%"></i></div><strong>88%</strong></div>
+            </div>
+            <p class="illustrative-note">Illustrative example. Live answers depend on connected sources.</p>
+          </div>
+        </section>
+
+        <section class="trust section band-dark" id="trust" aria-labelledby="trust-title">
+          <div class="trust-heading reveal">
+            <p class="eyebrow eyebrow-light">Trust is the product</p>
+            <h2 id="trust-title">Private by posture.<br><em>Accountable by design.</em></h2>
+            <p>The most capable agent is only useful if you can understand, constrain, and challenge it.</p>
+          </div>
+          <div class="trust-grid">
+            <article class="trust-item reveal">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 27 8v8c0 6.5-4.4 11.3-11 13-6.6-1.7-11-6.5-11-13V8l11-5Z"/><path d="m11 16 3.2 3.2L21 12"/></svg>
+              <span>01</span><h3>Read-only first</h3><p>Connections begin with the least authority needed to understand your request.</p>
+            </article>
+            <article class="trust-item reveal" data-delay="1">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 4v24M7 11l9-7 9 7M8 22h16"/></svg>
+              <span>02</span><h3>Approval before action</h3><p>Consequential changes wait for a clear, specific confirmation from you.</p>
+            </article>
+            <article class="trust-item reveal" data-delay="2">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7 5h18v22H7zM11 11h10M11 16h10M11 21h6"/></svg>
+              <span>03</span><h3>A visible audit trail</h3><p>Requests, sources, approvals, and outcomes are recorded so the service remains answerable.</p>
+            </article>
+            <article class="trust-item reveal" data-delay="3">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 16h20M16 6v20"/><circle cx="16" cy="16" r="12"/></svg>
+              <span>04</span><h3>Uncertainty, stated</h3><p>Confidence and missing context are surfaced before you make a decision.</p>
+            </article>
+          </div>
+        </section>
+
+        <section class="continuity section" id="continuity" aria-labelledby="continuity-title">
+          <div class="continuity-art reveal" aria-hidden="true">
+            <div class="year-ring ring-1"><span>Today</span></div>
+            <div class="year-ring ring-2"><span>+10</span></div>
+            <div class="year-ring ring-3"><span>+25</span></div>
+            <div class="year-ring ring-4"><span>+50</span></div>
+            <div class="continuity-mark">C</div>
+          </div>
+          <div class="continuity-copy reveal" data-delay="1">
+            <p class="eyebrow">A fifty-year horizon</p>
+            <h2 id="continuity-title">Service that grows in judgment, <em>not intrusion.</em></h2>
+            <p>Relationships of trust accumulate context slowly. Consierge is envisioned as a durable private service: portable, inspectable, and able to adapt as your life, family, and responsibilities change.</p>
+            <div class="continuity-principles">
+              <div><strong>Your context remains yours</strong><span>Designed for portability and revocable access.</span></div>
+              <div><strong>Memory earns its place</strong><span>Useful preferences, explicit provenance, human correction.</span></div>
+              <div><strong>Continuity over novelty</strong><span>A stable relationship, even as underlying technology evolves.</span></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="proof section section-stone" id="proof" aria-labelledby="proof-title">
+          <div class="proof-heading reveal">
+            <p class="eyebrow">Proof, not theatre</p>
+            <h2 id="proof-title">Built in public.<br><em>Measured in real use.</em></h2>
+            <p>These figures come from anonymized product activity. Until people use Consierge, we prefer an honest dash to a decorative number.</p>
+          </div>
+          <div class="proof-grid reveal" id="public-proof" aria-live="polite">
+            <div><strong data-proof="visitors">—</strong><span>unique visitors</span></div>
+            <div><strong data-proof="signups">—</strong><span>accounts created</span></div>
+            <div><strong data-proof="activations">—</strong><span>first briefings completed</span></div>
+            <div><strong data-proof="payments">—</strong><span>founding reservations</span></div>
+          </div>
+          <p class="proof-status" id="proof-status">Waiting for verified product activity.</p>
+        </section>
+
+        <section class="access section" id="access" aria-labelledby="access-title">
+          <div class="access-card reveal">
+            <div class="access-glow" aria-hidden="true"></div>
+            <div class="access-copy">
+              <p class="eyebrow eyebrow-light">Founding access</p>
+              <h2 id="access-title">Help define a service built to last.</h2>
+              <p>Founding members receive early access, a direct line to the builder, and a voice in the trust model, integrations, and service rituals we establish first.</p>
+              <ul>
+                <li><svg viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9 3 3 7-7"/></svg>Private onboarding</li>
+                <li><svg viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9 3 3 7-7"/></svg>Early product access</li>
+                <li><svg viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9 3 3 7-7"/></svg>Founding-member feedback channel</li>
+              </ul>
+            </div>
+            <div class="access-action">
+              <span class="access-label">90-day private beta</span>
+              <strong>€49 <small>one time</small></strong>
+              <p>Founding access for one private account. Payment terms are shown securely before confirmation.</p>
+              <button class="button button-ivory button-large js-checkout" type="button">Reserve founding access <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11M11 5l5 5-5 5"/></svg></button>
+              <button class="access-account js-open-auth" data-mode="register" type="button">or create a free account first</button>
+              <small>Payment is never taken without your explicit confirmation.</small>
+            </div>
+          </div>
+        </section>
+
+        <section class="waitlist-strip" aria-labelledby="waitlist-title">
+          <div><p class="eyebrow">A quieter first step</p><h2 id="waitlist-title">Prefer to observe before you connect?</h2><p>Receive concise founding-build notes and an invitation when the next private onboarding opens.</p></div>
+          <form id="waitlist-form">
+            <label class="sr-only" for="waitlist-email">Email address</label>
+            <input id="waitlist-email" name="email" type="email" autocomplete="email" placeholder="Your private email" required>
+            <button class="button button-dark" type="submit"><span>Follow the build</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11M11 5l5 5-5 5"/></svg></button>
+          </form>
+        </section>
+
+        <section class="faq section" aria-labelledby="faq-title">
+          <div class="faq-heading reveal"><p class="eyebrow">Before you begin</p><h2 id="faq-title">The considered questions.</h2></div>
+          <div class="faq-list reveal">
+            <details><summary>What can Consierge access?<span></span></summary><p>Only services you explicitly connect. The initial experience supports Google and Microsoft connection flows. Permissions should begin read-only and can be revoked.</p></details>
+            <details><summary>Will it take actions on my behalf?<span></span></summary><p>The service is designed to propose and prepare actions, then ask for your approval before anything consequential changes.</p></details>
+            <details><summary>Is the phone service live today?<span></span></summary><p>The founding build starts with account setup, connected context, and written situational briefings. Voice read-aloud is available on supported devices; the dedicated call experience is the direction of travel.</p></details>
+            <details><summary>Why a fifty-year horizon?<span></span></summary><p>High-trust service improves through continuity. The horizon forces choices that favor portability, transparent memory, restraint, and a relationship that can survive changing technology.</p></details>
+          </div>
+        </section>
+
+        <section class="closing-cta section band-dark" aria-labelledby="closing-title">
+          <div class="closing-mark" aria-hidden="true">C</div>
+          <div class="closing-copy reveal">
+            <p class="eyebrow eyebrow-light">Your world, quietly understood</p>
+            <h2 id="closing-title">One trusted call.<br>The right next move.</h2>
+            <button class="button button-ivory button-large js-open-auth" data-mode="register" type="button">Create your Consierge account <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11M11 5l5 5-5 5"/></svg></button>
+          </div>
+        </section>
+      </main>
+
+      <footer class="site-footer">
+        <a class="brand" href="#top" aria-label="Consierge home"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 40 40"><path d="M28.8 10.5a13.1 13.1 0 1 0 0 19"/><path d="M25.8 14.5a8.2 8.2 0 1 0 0 11"/></svg></span><span>Consierge</span></a>
+        <p>A private agent designed for a lifetime of service.</p>
+        <div><a href="#trust">Principles</a><button class="footer-button js-open-auth" data-mode="login" type="button">Member sign in</button></div>
+        <span class="copyright">© <span id="year"></span> Consierge. Founding build.</span>
+      </footer>
+    </div>
+
+    <div class="app-shell" id="app-shell" hidden>
+      <aside class="app-sidebar">
+        <a class="brand brand-light" href="./" aria-label="Consierge home">
+          <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 40 40"><path d="M28.8 10.5a13.1 13.1 0 1 0 0 19"/><path d="M25.8 14.5a8.2 8.2 0 1 0 0 11"/></svg></span><span>Consierge</span>
+        </a>
+        <nav class="app-nav" aria-label="Account navigation">
+          <a class="active" href="#dashboard-home" data-app-target="dashboard-home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v9h-6v-6h-4v6H4z"/></svg>Today</a>
+          <a href="#briefing-studio" data-app-target="briefing-studio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>Briefing</a>
+          <a href="#connections" data-app-target="connections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8 6 5a3 3 0 0 0-4 4l4 4a3 3 0 0 0 4 0l2-2M15 16l3 3a3 3 0 0 0 4-4l-4-4a3 3 0 0 0-4 0l-2 2"/></svg>Connections</a>
+          <a href="#audit" data-app-target="audit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5zM8 8h8M8 12h8M8 16h5"/></svg>Activity</a>
+        </nav>
+        <div class="sidebar-principle"><span class="live-pulse"></span><p><strong>Read-only posture</strong><small>Actions require your approval</small></p></div>
+        <button class="sidebar-logout" id="logout-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H4v14h6M14 8l4 4-4 4M8 12h10"/></svg>Sign out</button>
+      </aside>
+
+      <header class="app-mobile-header">
+        <a class="brand" href="#dashboard-home"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 40 40"><path d="M28.8 10.5a13.1 13.1 0 1 0 0 19"/><path d="M25.8 14.5a8.2 8.2 0 1 0 0 11"/></svg></span><span>Consierge</span></a>
+        <button class="avatar-button" type="button" id="mobile-account-button" aria-label="Sign out" title="Sign out"><span data-user-initial>C</span></button>
+      </header>
+
+      <main class="app-main">
+        <section class="dashboard-welcome" id="dashboard-home">
+          <div>
+            <p class="eyebrow">Private desk</p>
+            <h1>Good <span id="day-part">day</span>, <span data-user-first-name>there</span>.</h1>
+            <p>What would you like to understand or prepare?</p>
+          </div>
+          <div class="account-chip"><span data-user-initial>C</span><p><strong data-user-name>Member</strong><small data-user-email></small></p></div>
+        </section>
+
+        <section class="onboarding-panel" id="onboarding-panel" aria-labelledby="onboarding-title">
+          <div class="onboarding-heading">
+            <div><span class="panel-kicker">Private setup</span><h2 id="onboarding-title">Make Consierge useful in three quiet steps.</h2></div>
+            <div class="setup-progress"><span id="setup-progress-label">1 of 3</span><div><i id="setup-progress-bar"></i></div></div>
+          </div>
+          <div class="setup-steps">
+            <div class="setup-step complete"><span>1</span><div><strong>Account secured</strong><small>Your private desk is ready</small></div><svg viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9 3 3 7-7"/></svg></div>
+            <button class="setup-step js-scroll-app" data-target="connections" type="button"><span>2</span><div><strong>Connect your context</strong><small>Google or Microsoft</small></div><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4 9h10M10 5l4 4-4 4"/></svg></button>
+            <button class="setup-step js-scroll-app" data-target="briefing-studio" type="button"><span>3</span><div><strong>Request a live briefing</strong><small>Try your first real situation</small></div><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4 9h10M10 5l4 4-4 4"/></svg></button>
+          </div>
+        </section>
+
+        <section class="call-panel" aria-labelledby="call-title">
+          <div class="call-panel-inner">
+            <div><span class="panel-kicker">Phone-first preview</span><h2 id="call-title">Have Consierge call you.</h2><p>Available after your first live briefing. Text briefing remains available at all times.</p></div>
+            <form class="call-form" id="call-form">
+              <div><label for="call-phone">Phone number, including country code</label><input id="call-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="+33 6 12 34 56 78" required></div>
+              <button class="button button-dark" type="submit"><span>Call me</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3H3v3c0 6.1 4.9 11 11 11h3v-3l-4-2-2 2c-2.2-.9-4.1-2.8-5-5l2-2-2-4Z"/></svg></button>
+            </form>
+          </div>
+        </section>
+
+        <div class="dashboard-grid">
+          <section class="dashboard-panel briefing-panel" id="briefing-studio" aria-labelledby="briefing-title">
+            <div class="panel-heading"><div><span class="panel-kicker"><i class="live-pulse"></i> Live situational briefing</span><h2 id="briefing-title">Ask what matters now.</h2></div><span class="text-mode-badge">Text-first</span></div>
+            <form id="briefing-form">
+              <label for="brief-location">Where are you now?</label>
+              <div class="input-with-icon"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 18s6-5.2 6-10a6 6 0 1 0-12 0c0 4.8 6 10 6 10Z"/><circle cx="10" cy="8" r="2"/></svg><input id="brief-location" name="location" type="text" autocomplete="address-level2" placeholder="Paris, France" required></div>
+              <label for="brief-request">What do you need to understand or prepare?</label>
+              <textarea id="brief-request" name="request" rows="4" placeholder="For example: I need to be in Geneva by 19:00. What is the calmest viable route, given my commitments?" required minlength="8"></textarea>
+              <div class="brief-form-footer"><p><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.5 14 5v4.2c0 3-2.1 5.3-5 6.3-2.9-1-5-3.3-5-6.3V5l5-2.5Z"/></svg>Connected context is used only to answer your request.</p><button class="button button-primary" type="submit"><span>Prepare briefing</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11M11 5l5 5-5 5"/></svg></button></div>
+            </form>
+            <div class="briefing-loading" id="briefing-loading" hidden aria-live="polite"><div class="thinking-orbit"><i></i><span>C</span></div><div><strong>Assembling the relevant context…</strong><p id="thinking-step">Understanding your request</p></div></div>
+            <article class="brief-result" id="brief-result" hidden aria-live="polite">
+              <div class="result-header"><span class="panel-kicker">Prepared briefing</span><div><button class="icon-button" id="speak-briefing" type="button" aria-label="Read briefing aloud"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M4 9v4h3l4 4V5L7 9H4ZM15 8a4 4 0 0 1 0 6M17 5a8 8 0 0 1 0 12"/></svg></button><button class="icon-button" id="copy-briefing" type="button" aria-label="Copy briefing"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M8 7h10v12H8zM5 15H3V3h10v2"/></svg></button></div></div>
+              <p id="brief-result-text"></p>
+              <div class="result-meta"><span id="brief-weather" hidden></span><span id="brief-time"></span><span id="brief-id"></span></div>
+              <div class="result-proof"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h12v14H4zM7 7h6M7 10h6M7 13h3"/></svg><p><strong>Recorded to your activity trail</strong><small>Request, response, and source status remain reviewable.</small></p></div>
+            </article>
+          </section>
+
+          <aside class="dashboard-panel context-panel" id="connections" aria-labelledby="connections-title">
+            <div class="panel-heading"><div><span class="panel-kicker">Permissioned context</span><h2 id="connections-title">Connections</h2></div></div>
+            <p class="panel-intro">Bring the signals that change an answer. You remain in control of access.</p>
+            <div class="connection-list">
+              <button class="connection-card" data-provider="google" type="button">
+                <span class="provider-icon google-icon" aria-hidden="true">G</span>
+                <span><strong>Google</strong><small>Google Calendar context</small></span>
+                <em data-connection-state="google">Connect</em>
+              </button>
+              <button class="connection-card" data-provider="microsoft" type="button">
+                <span class="provider-icon microsoft-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                <span><strong>Microsoft</strong><small>Outlook and calendar context</small></span>
+                <em data-connection-state="microsoft">Connect</em>
+              </button>
+            </div>
+            <div class="permission-note"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M11 2.5 18 6v5.7c0 4.1-2.9 7.3-7 8.8-4.1-1.5-7-4.7-7-8.8V6l7-3.5Z"/><path d="M8 11h6M11 8v6"/></svg><p><strong>Least privilege, always</strong><small>Consierge asks only for permissions needed for the experience. Disconnect at the provider at any time.</small></p></div>
+          </aside>
+        </div>
+
+        <section class="dashboard-panel activity-panel" id="audit" aria-labelledby="activity-title">
+          <div class="panel-heading"><div><span class="panel-kicker">Accountability</span><h2 id="activity-title">Your activity trail</h2></div><button class="text-button" id="refresh-events" type="button">Refresh</button></div>
+          <div class="activity-head"><span>Event</span><span>Context</span><span>When</span><span>Status</span></div>
+          <div class="activity-list" id="activity-list" aria-live="polite">
+            <div class="activity-empty"><span class="empty-mark">C</span><p><strong>No recorded activity yet</strong><small>Your briefings and approved account events will appear here.</small></p></div>
+          </div>
+        </section>
+
+        <section class="member-access">
+          <div><span class="panel-kicker">Founding access · 90-day private beta</span><h2>€49 one time. Shape Consierge with us.</h2><p>Reserve founding access to join private onboarding and influence what we build next.</p></div>
+          <button class="button button-dark js-checkout" type="button">Reserve founding access <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11M11 5l5 5-5 5"/></svg></button>
+        </section>
+      </main>
+
+      <nav class="mobile-app-nav" aria-label="Mobile account navigation">
+        <a class="active" href="#dashboard-home" data-app-target="dashboard-home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v9h-6v-6h-4v6H4z"/></svg><span>Today</span></a>
+        <a href="#briefing-studio" data-app-target="briefing-studio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg><span>Briefing</span></a>
+        <a href="#connections" data-app-target="connections"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8 6 5a3 3 0 0 0-4 4l4 4a3 3 0 0 0 4 0l2-2M15 16l3 3a3 3 0 0 0 4-4l-4-4a3 3 0 0 0-4 0l-2 2"/></svg><span>Connect</span></a>
+        <a href="#audit" data-app-target="audit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5zM8 8h8M8 12h8M8 16h5"/></svg><span>Activity</span></a>
+      </nav>
+    </div>
+
+    <dialog class="auth-dialog" id="auth-dialog" aria-labelledby="auth-title">
+      <button class="modal-close" id="auth-close" type="button" aria-label="Close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button>
+      <div class="auth-brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 40 40"><path d="M28.8 10.5a13.1 13.1 0 1 0 0 19"/><path d="M25.8 14.5a8.2 8.2 0 1 0 0 11"/></svg></span><span>Consierge</span></div>
+      <div class="auth-intro"><p class="eyebrow" id="auth-eyebrow">Private membership</p><h2 id="auth-title">Begin with an account.</h2><p id="auth-subtitle">Your private desk and first situational briefing are moments away.</p></div>
+      <div class="auth-tabs" role="tablist" aria-label="Account access">
+        <button id="register-tab" role="tab" aria-selected="true" aria-controls="register-panel" type="button">Create account</button>
+        <button id="login-tab" role="tab" aria-selected="false" aria-controls="login-panel" type="button">Sign in</button>
+      </div>
+      <div class="auth-panel" id="register-panel" role="tabpanel" aria-labelledby="register-tab">
+        <form id="register-form">
+          <label for="register-name">Your name</label><input id="register-name" name="name" type="text" autocomplete="name" placeholder="First and last name" required>
+          <label for="register-email">Private email</label><input id="register-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+          <label for="register-password">Create password</label><div class="password-field"><input id="register-password" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters" required><button class="password-toggle" type="button" aria-label="Show password">Show</button></div>
+          <label class="consent-row"><input name="consent" type="checkbox" required><span>I agree to the <button type="button" class="inline-policy" data-policy="service">service terms</button> and acknowledge the <button type="button" class="inline-policy" data-policy="privacy">privacy notice</button>.</span></label>
+          <button class="button button-primary button-full" type="submit"><span>Create my account</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11M11 5l5 5-5 5"/></svg></button>
+        </form>
+      </div>
+      <div class="auth-panel" id="login-panel" role="tabpanel" aria-labelledby="login-tab" hidden>
+        <form id="login-form">
+          <label for="login-email">Email</label><input id="login-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+          <label for="login-password">Password</label><div class="password-field"><input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Your password" required><button class="password-toggle" type="button" aria-label="Show password">Show</button></div>
+          <button class="button button-primary button-full" type="submit"><span>Enter my private desk</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11M11 5l5 5-5 5"/></svg></button>
+        </form>
+      </div>
+      <p class="auth-security"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M5 8V6a4 4 0 0 1 8 0v2M3.5 8h11v8h-11z"/></svg>Your session uses secure, HTTP-only authentication.</p>
+      <div class="form-message" id="auth-message" role="alert" hidden></div>
+    </dialog>
+
+    <dialog class="policy-dialog" id="policy-dialog" aria-labelledby="policy-title">
+      <button class="modal-close" data-close-policy type="button" aria-label="Close"><svg viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15"/></svg></button>
+      <p class="eyebrow">Founding build</p><h2 id="policy-title">A note on this service</h2>
+      <div id="policy-content"></div>
+      <button class="button button-dark" data-close-policy type="button">Understood</button>
+    </dialog>
+
+    <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>
+  </body>
+</html>

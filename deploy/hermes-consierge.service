@@ -1,0 +1,29 @@
+[Unit]
+Description=Consierge Hermes agent runtime
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=consierge
+Group=consierge
+WorkingDirectory=/var/lib/consierge/hermes-workspace
+Environment=HOME=/var/lib/consierge/hermes-user
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/consierge/openai.env
+EnvironmentFile=/etc/consierge/hermes-runtime.env
+ExecStart=/usr/local/bin/hermes gateway run
+Restart=on-failure
+RestartSec=4
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/consierge/hermes-user /var/lib/consierge/hermes-workspace
+CapabilityBoundingSet=
+LockPersonality=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target
+

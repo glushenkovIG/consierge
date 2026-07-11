@@ -1,0 +1,22 @@
+model:
+  default: "gpt-5.6-sol"
+  provider: "openai-api"
+  base_url: "https://api.openai.com/v1"
+
+# Public users never receive Hermes' host tools. Live weather and connected
+# calendar context are fetched by the tenant-aware Consierge API and passed in.
+platform_toolsets:
+  api_server: []
+
+agent:
+  max_turns: 6
+  disabled_toolsets:
+    - terminal
+    - file
+    - browser
+    - web
+    - code_execution
+    - delegation
+    - cronjob
+    - skills
+

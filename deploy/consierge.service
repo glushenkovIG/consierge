@@ -1,0 +1,28 @@
+[Unit]
+Description=Consierge web API
+After=network-online.target hermes-consierge.service
+Wants=network-online.target hermes-consierge.service
+
+[Service]
+Type=simple
+User=consierge
+Group=consierge
+WorkingDirectory=/opt/consierge
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/consierge/app.env
+EnvironmentFile=-/etc/consierge/provider.env
+ExecStart=/usr/bin/python3 /opt/consierge/server.py
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/consierge
+CapabilityBoundingSet=
+LockPersonality=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target
+

@@ -812,6 +812,13 @@ class TwilioVoiceTest(unittest.TestCase):
         self.assertIn("<Gather", body)
         self.assertIn("decision-ready", body)
 
+        status, calls, _ = self.request_json("GET", "/calls", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(calls["total_calls"], 1)
+        spoken = [t for t in calls["turns"] if t["you"] != "(call opened)"]
+        self.assertEqual(spoken[0]["you"], "What matters most this afternoon?")
+        self.assertIn("decision-ready", spoken[0]["consierge"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -146,6 +146,7 @@
     updateSetupProgress();
     if (scrollTop) window.scrollTo({ top: 0, behavior: "instant" });
     loadEvents();
+    loadCalls();
     loadLatestBriefing();
   }
 
@@ -487,6 +488,47 @@
     }
   }
 
+  async function loadCalls() {
+    if (!state.user) return;
+    try {
+      const data = await api("calls");
+      renderCalls(data);
+    } catch (error) {
+      if (error.status !== 401) renderCalls({ total_calls: 0, turns: [] });
+    }
+  }
+
+  function renderCalls(data) {
+    const panel = $("#call-history");
+    const list = $("#call-history-list");
+    const turns = data.turns || [];
+    if (!turns.length) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    $("#call-history-count").textContent = `${data.total_calls} call${data.total_calls === 1 ? "" : "s"} on record`;
+    list.replaceChildren();
+    turns.slice(0, 12).forEach((turn) => {
+      const row = document.createElement("div");
+      row.className = "call-turn";
+      const when = document.createElement("small");
+      when.textContent = `${formatDate(turn.created_at)}${turn.hermes_used ? " · Hermes" : ""}`;
+      row.append(when);
+      if (turn.you && turn.you !== "(call opened)") {
+        const you = document.createElement("p");
+        you.className = "call-turn-you";
+        you.textContent = `You: ${turn.you}`;
+        row.append(you);
+      }
+      const reply = document.createElement("p");
+      reply.className = "call-turn-consierge";
+      reply.textContent = `Consierge: ${turn.consierge}`;
+      row.append(reply);
+      list.append(row);
+    });
+  }
+
   async function loadLatestBriefing() {
     if (!state.user || state.latestBriefing) return;
     try {
@@ -599,6 +641,7 @@
       toast(data.message || (data.status === "queued" ? "Your Consierge call is queued." : "Your call request has been received."), "success", 7000);
       form.reset();
       loadEvents();
+      loadCalls();
     } catch (error) {
       toast(`${error.message} You can continue with a written briefing.`, "error", 8000);
     } finally {
@@ -757,6 +800,7 @@
     $("#speak-briefing").addEventListener("click", speakBriefing);
     $("#copy-briefing").addEventListener("click", copyBriefing);
     $("#refresh-events").addEventListener("click", loadEvents);
+    $("#refresh-calls").addEventListener("click", loadCalls);
     $("#logout-button").addEventListener("click", logout);
     $("#call-form").addEventListener("submit", (event) => {
       event.preventDefault();

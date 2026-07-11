@@ -390,6 +390,10 @@
               <button class="button button-dark" type="submit"><span>Call me</span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3H3v3c0 6.1 4.9 11 11 11h3v-3l-4-2-2 2c-2.2-.9-4.1-2.8-5-5l2-2-2-4Z"/></svg></button>
             </form>
           </div>
+          <div class="call-history" id="call-history" hidden>
+            <div class="panel-heading"><div><span class="panel-kicker">Your calls</span><h3 id="call-history-count"></h3></div><button class="icon-button" id="refresh-calls" type="button" aria-label="Refresh call history"><svg viewBox="0 0 22 22" aria-hidden="true"><path d="M18 11a7 7 0 1 1-2-4.9M18 3v4h-4"/></svg></button></div>
+            <div id="call-history-list"></div>
+          </div>
         </section>
 
         <div class="dashboard-grid">

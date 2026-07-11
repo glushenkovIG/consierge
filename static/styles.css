@@ -3567,3 +3567,12 @@ button.setup-step {
 }
 .access-line { margin-top: .9rem; font-size: .92rem; opacity: .9; }
 .access-line a { color: inherit; text-decoration: none; border-bottom: 1px solid rgba(255,255,255,.4); }
+
+/* Call history */
+.call-history { margin-top: 1.4rem; border-top: 1px solid rgba(255,255,255,.14); padding-top: 1.2rem; }
+.call-history h3 { font-size: 1.05rem; margin: .2rem 0 .6rem; }
+.call-turn { padding: .7rem 0; border-bottom: 1px solid rgba(255,255,255,.08); }
+.call-turn small { opacity: .6; display: block; margin-bottom: .3rem; }
+.call-turn p { margin: .2rem 0; font-size: .95rem; line-height: 1.45; }
+.call-turn-you { opacity: .85; }
+.call-turn-consierge { font-style: italic; }

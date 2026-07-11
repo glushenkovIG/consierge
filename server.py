@@ -176,6 +176,16 @@ def init_db() -> None:
               expires_at INTEGER NOT NULL,
               created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS call_turns (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+              call_id TEXT NOT NULL,
+              provider TEXT NOT NULL,
+              transcript TEXT NOT NULL,
+              reply TEXT NOT NULL,
+              hermes_used INTEGER NOT NULL DEFAULT 0,
+              created_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS payments (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
               user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -977,7 +987,7 @@ def twiml_speak(text: str) -> str:
     audio_url = synthesize_speech(text)
     if audio_url:
         return f"<Play>{twiml_escape(audio_url)}</Play>"
-    return f'<Say voice="Polly.Joanna-Neural">{twiml_escape(text)}</Say>'
+    return f'<Say voice="Polly.Ruth-Generative">{twiml_escape(text)}</Say>'
 
 
 def twiml_gather(text: str) -> str:
@@ -1000,7 +1010,20 @@ def twiml_hangup(text: str) -> str:
     )
 
 
-def voice_turn_reply(user: sqlite3.Row, transcript: str) -> tuple[str, bool]:
+def record_call_turn(
+    user_id: str, call_id: str, provider: str, transcript: str, reply: str, hermes_used: bool
+) -> None:
+    with connect_db() as db:
+        db.execute(
+            "INSERT INTO call_turns(user_id,call_id,provider,transcript,reply,hermes_used,created_at) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (user_id, call_id[:64], provider, transcript[:2000], reply[:2000], int(hermes_used), now_iso()),
+        )
+
+
+def voice_turn_reply(
+    user: sqlite3.Row, transcript: str, *, call_id: str = "", provider: str = ""
+) -> tuple[str, bool]:
     """One situationally aware Hermes turn for a live phone call, any provider."""
     with connect_db() as db:
         recent = db.execute(
@@ -1010,7 +1033,7 @@ def voice_turn_reply(user: sqlite3.Row, transcript: str) -> tuple[str, bool]:
         ).fetchall()
     history = [row["response"] for row in recent]
     last_location = next((row["location"] for row in recent if row["location"]), "")
-    return hermes_brief(
+    reply, hermes_used = hermes_brief(
         user["id"],
         user["name"],
         "On a live phone call, the client just said: " + transcript[:1000],
@@ -1018,6 +1041,9 @@ def voice_turn_reply(user: sqlite3.Row, transcript: str) -> tuple[str, bool]:
         history,
         composio_context(user["id"]),
     )
+    if call_id and provider:
+        record_call_turn(user["id"], call_id, provider, transcript, reply, hermes_used)
+    return reply, hermes_used
 
 
 def sign_login_state() -> str:
@@ -1288,6 +1314,8 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_me()
         elif path in ("/integrations", "/connections"):
             self.handle_integrations()
+        elif path == "/calls":
+            self.handle_calls()
         elif path in ("/events", "/audit"):
             self.handle_events()
         elif path == "/briefing":
@@ -1655,6 +1683,46 @@ class Handler(BaseHTTPRequestHandler):
             }
         self.json_response(HTTPStatus.OK, {"briefing": payload})
 
+    def handle_calls(self) -> None:
+        user = self.require_user()
+        if not user:
+            return
+        with connect_db() as db:
+            turns = db.execute(
+                "SELECT call_id,provider,transcript,reply,hermes_used,created_at "
+                "FROM call_turns WHERE user_id=? ORDER BY id DESC LIMIT 60",
+                (user["id"],),
+            ).fetchall()
+            total_calls = db.execute(
+                "SELECT COUNT(DISTINCT call_id) n FROM call_turns WHERE user_id=?",
+                (user["id"],),
+            ).fetchone()["n"]
+            connected = [
+                row["provider"]
+                for row in db.execute(
+                    "SELECT provider FROM integrations WHERE user_id=? AND status='connected'",
+                    (user["id"],),
+                )
+            ]
+        self.json_response(
+            HTTPStatus.OK,
+            {
+                "total_calls": total_calls,
+                "connected_services": connected,
+                "turns": [
+                    {
+                        "call_id": row["call_id"],
+                        "provider": row["provider"],
+                        "you": row["transcript"],
+                        "consierge": row["reply"],
+                        "hermes_used": bool(row["hermes_used"]),
+                        "created_at": row["created_at"],
+                    }
+                    for row in turns
+                ],
+            },
+        )
+
     def handle_events(self) -> None:
         user = self.require_user()
         if not user:
@@ -1966,10 +2034,14 @@ class Handler(BaseHTTPRequestHandler):
                 f"Hello {user['name'].split()[0]}, it's Consierge. {brief[:700]} "
                 "What would you like me to prepare next?"
             )
+            call_sid = str(data.get("CallSid", ""))[:64]
             log_event(
                 "call_answered",
                 user_id=user["id"],
-                details={"provider": "twilio", "call_id": str(data.get("CallSid", ""))[:64]},
+                details={"provider": "twilio", "call_id": call_sid},
+            )
+            record_call_turn(
+                user["id"], call_sid, "twilio", "(call opened)", greeting, False
             )
             self.twiml_response(twiml_gather(greeting))
             return
@@ -1979,7 +2051,12 @@ class Handler(BaseHTTPRequestHandler):
                 twiml_gather("I didn't catch that. Please say it once more.")
             )
             return
-        reply, hermes_used = voice_turn_reply(user, transcript)
+        reply, hermes_used = voice_turn_reply(
+            user,
+            transcript,
+            call_id=str(data.get("CallSid", ""))[:64],
+            provider="twilio",
+        )
         log_event(
             "phone_turn",
             user_id=user["id"],
@@ -2071,7 +2148,12 @@ class Handler(BaseHTTPRequestHandler):
         if not transcript:
             self.json_response(HTTPStatus.OK, {"text": "I didn't catch that. Please say it once more."})
             return
-        reply, hermes_used = voice_turn_reply(user, transcript)
+        reply, hermes_used = voice_turn_reply(
+            user,
+            transcript,
+            call_id=str(data.get("callId") or data.get("call_id") or "agentphone")[:64],
+            provider="agentphone",
+        )
         log_event(
             "phone_turn",
             user_id=user["id"],

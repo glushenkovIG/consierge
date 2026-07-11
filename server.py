@@ -1094,9 +1094,18 @@ def call_greeting(user: sqlite3.Row) -> str:
             "SELECT response FROM briefings WHERE user_id=? ORDER BY created_at DESC LIMIT 1",
             (user["id"],),
         ).fetchone()
+        prior_turns = db.execute(
+            "SELECT COUNT(*) n FROM call_turns WHERE user_id=?", (user["id"],)
+        ).fetchone()["n"]
     hour = datetime.now(timezone.utc).hour
     daypart = "morning" if 4 <= hour < 11 else "afternoon" if 11 <= hour < 17 else "evening"
     first = user["name"].split()[0]
+    if not latest and not prior_turns:
+        return (
+            f"Good {daypart} {first}, it's Consierge — welcome. This call is how "
+            "I get to know you, so I can brief you properly from tomorrow on. "
+            "To start: which city are you in right now?"
+        )
     headline = ""
     if latest:
         sentence = latest["response"].split(". ")[0].strip()
@@ -1126,6 +1135,7 @@ def hermes_voice_turn(
     call_history: list[sqlite3.Row],
     weather: dict[str, Any],
     connected: dict[str, Any] | None,
+    onboarding: bool = False,
 ) -> tuple[str, bool]:
     """A conversational spoken turn: dialogue, not a read-aloud briefing."""
     system = (
@@ -1139,8 +1149,15 @@ def hermes_voice_turn(
         "no markdown - just speech."
     )
     context = safe_json({"weather": weather, "connected_services": connected or {}})
+    briefing_note = (
+        " This is the client's first onboarding call: learn their city, what "
+        "their next days look like, and how they want to be briefed - one "
+        "question at a time, conversationally."
+        if onboarding
+        else ""
+    )
     messages: list[dict[str, str]] = [
-        {"role": "system", "content": system},
+        {"role": "system", "content": system + briefing_note},
         {"role": "user", "content": f"(Context for this call - client: {name}. Live context: {context})"},
         {"role": "assistant", "content": "Understood. I'm on the call now."},
     ]
@@ -1190,6 +1207,11 @@ def voice_turn_reply(
             "ORDER BY id ASC LIMIT 12",
             (user["id"], call_id),
         ).fetchall() if call_id else []
+        other_activity = db.execute(
+            "SELECT (SELECT COUNT(*) FROM briefings WHERE user_id=:u) + "
+            "(SELECT COUNT(DISTINCT call_id) FROM call_turns WHERE user_id=:u AND call_id != :c) n",
+            {"u": user["id"], "c": call_id},
+        ).fetchone()["n"]
     reply, hermes_used = hermes_voice_turn(
         user["id"],
         user["name"],
@@ -1197,9 +1219,17 @@ def voice_turn_reply(
         call_history,
         live_weather(recent["location"] if recent else ""),
         composio_context(user["id"]),
+        onboarding=other_activity == 0,
     )
     if call_id and provider:
         record_call_turn(user["id"], call_id, provider, transcript, reply, hermes_used)
+        if not user["activated_at"]:
+            with connect_db() as db:
+                db.execute(
+                    "UPDATE users SET activated_at=? WHERE id=? AND activated_at IS NULL",
+                    (now_iso(), user["id"]),
+                )
+            log_event("first_use", user_id=user["id"], details={"channel": "voice"})
     return reply, hermes_used
 
 
@@ -2148,11 +2178,27 @@ class Handler(BaseHTTPRequestHandler):
             )
             db.execute("DELETE FROM phone_verifications WHERE user_id=?", (user["id"],))
         log_event("phone_verified", user_id=user["id"])
+        message = "Your number is verified."
+        if twilio_configured():
+            try:
+                twilio_request(
+                    "/Calls.json",
+                    {
+                        "To": row["phone"],
+                        "From": TWILIO_PHONE_NUMBER,
+                        "Url": PUBLIC_BASE_URL + "api/twilio/voice",
+                        "Method": "POST",
+                    },
+                )
+                log_event("onboarding_call_placed", user_id=user["id"])
+                message = "Your number is verified. Consierge is calling you now to get acquainted."
+            except Exception:
+                pass
         with connect_db() as db:
             refreshed = db.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
         self.json_response(
             HTTPStatus.OK,
-            {"ok": True, "message": "Your number is verified.", "user": self.user_payload(refreshed)},
+            {"ok": True, "message": message, "user": self.user_payload(refreshed)},
         )
 
     def handle_daily_call_setting(self, data: dict[str, Any]) -> None:
@@ -2195,13 +2241,12 @@ class Handler(BaseHTTPRequestHandler):
         user = self.require_user()
         if not user:
             return
-        if not user["activated_at"]:
-            self.json_response(
-                HTTPStatus.BAD_REQUEST,
-                {"error": "Create your first live briefing before requesting a call"},
-            )
-            return
-        if not self.require_active_entitlement(user):
+        with connect_db() as db:
+            prior_calls = db.execute(
+                "SELECT COUNT(DISTINCT call_id) n FROM call_turns WHERE user_id=?",
+                (user["id"],),
+            ).fetchone()["n"]
+        if prior_calls > 0 and not self.require_active_entitlement(user):
             return
         if not user["phone_verified_at"] or not user["phone"]:
             self.json_response(
@@ -2335,14 +2380,22 @@ class Handler(BaseHTTPRequestHandler):
                 )
             )
             return
+        current_call = str(data.get("CallSid", ""))[:64]
         if not self.has_active_entitlement(user["id"]):
-            self.twiml_response(
-                twiml_hangup(
-                    "Your private-service access is not active. "
-                    "Please renew in the Consierge app."
+            with connect_db() as db:
+                other_calls = db.execute(
+                    "SELECT COUNT(DISTINCT call_id) n FROM call_turns "
+                    "WHERE user_id=? AND call_id != ?",
+                    (user["id"], current_call),
+                ).fetchone()["n"]
+            if other_calls > 0:
+                self.twiml_response(
+                    twiml_hangup(
+                        "Your welcome call is complete. Founding access in the "
+                        "Consierge app unlocks the full private line."
+                    )
                 )
-            )
-            return
+                return
         if path == "/twilio/voice":
             greeting = call_greeting(user)
             call_sid = str(data.get("CallSid", ""))[:64]

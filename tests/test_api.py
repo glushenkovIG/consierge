@@ -112,8 +112,8 @@ class ApiFlowTest(unittest.TestCase):
         status, gated, _ = self.request(
             "POST", "/call", {"phone": "+41760000000"}, cookie
         )
-        self.assertEqual(status, 402)
-        self.assertEqual(gated["code"], "founding_access_required")
+        self.assertEqual(status, 403)
+        self.assertEqual(gated["code"], "phone_verification_required")
 
         status, proof, _ = self.request("GET", "/proof")
         self.assertEqual(status, 200)

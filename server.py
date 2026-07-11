@@ -1142,6 +1142,7 @@ def hermes_voice_turn(
     weather: dict[str, Any],
     connected: dict[str, Any] | None,
     onboarding: bool = False,
+    earlier_calls: str = "",
 ) -> tuple[str, bool]:
     """A conversational spoken turn: dialogue, not a read-aloud briefing."""
     system = (
@@ -1162,9 +1163,10 @@ def hermes_voice_turn(
         if onboarding
         else ""
     )
+    memory = f" What you and {name} covered in earlier calls: {earlier_calls}" if earlier_calls else ""
     messages: list[dict[str, str]] = [
         {"role": "system", "content": system + briefing_note},
-        {"role": "user", "content": f"(Context for this call - client: {name}. Live context: {context})"},
+        {"role": "user", "content": f"(Context for this call - client: {name}. Live context: {context}.{memory})"},
         {"role": "assistant", "content": "Understood. I'm on the call now."},
     ]
     for row in call_history:
@@ -1218,6 +1220,15 @@ def voice_turn_reply(
             "(SELECT COUNT(DISTINCT call_id) FROM call_turns WHERE user_id=:u AND call_id != :c) n",
             {"u": user["id"], "c": call_id},
         ).fetchone()["n"]
+        earlier = db.execute(
+            "SELECT transcript,reply FROM call_turns WHERE user_id=? AND call_id != ? "
+            "AND transcript != '(call opened)' ORDER BY id DESC LIMIT 8",
+            (user["id"], call_id),
+        ).fetchall()
+    earlier_calls = " | ".join(
+        f"client: {row['transcript'][:200]} / you: {row['reply'][:200]}"
+        for row in reversed(earlier)
+    )[:3000]
     reply, hermes_used = hermes_voice_turn(
         user["id"],
         user["name"],
@@ -1226,6 +1237,7 @@ def voice_turn_reply(
         live_weather(recent["location"] if recent else ""),
         composio_context(user["id"]),
         onboarding=other_activity == 0,
+        earlier_calls=earlier_calls,
     )
     if call_id and provider:
         record_call_turn(user["id"], call_id, provider, transcript, reply, hermes_used)

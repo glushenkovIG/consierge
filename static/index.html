@@ -121,6 +121,31 @@
           <div class="hero-scroll" aria-hidden="true"><span></span>Thoughtful by design</div>
         </section>
 
+        <section class="access section" id="access" aria-labelledby="access-title">
+          <div class="access-card reveal">
+            <div class="access-glow" aria-hidden="true"></div>
+            <div class="access-copy">
+              <p class="eyebrow eyebrow-light">Founding access</p>
+              <h2 id="access-title">Help define a service built to last.</h2>
+              <p>Founding members receive early access, a direct line to the builder, and a voice in the trust model, integrations, and service rituals we establish first.</p>
+              <ul>
+                <li><svg viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9 3 3 7-7"/></svg>Private onboarding</li>
+                <li><svg viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9 3 3 7-7"/></svg>Early product access</li>
+                <li><svg viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9 3 3 7-7"/></svg>Founding-member feedback channel</li>
+              </ul>
+            </div>
+            <div class="access-action">
+              <span class="access-label">90-day private beta</span>
+              <strong>€49 <small>one time</small></strong>
+              <p>Founding access for one private account. Payment terms are shown securely before confirmation.</p>
+              <button class="button button-ivory button-large js-checkout" type="button">Reserve founding access <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11M11 5l5 5-5 5"/></svg></button>
+              <button class="access-account js-open-auth" data-mode="register" type="button">or create a free account first</button>
+              <small>Payment is never taken without your explicit confirmation.</small>
+              <p class="access-line">Members reach their private line at <a href="tel:+13502213137"><strong>+1 (350) 221-3137</strong></a> — or tap “Call me” inside and Consierge phones you.</p>
+            </div>
+          </div>
+        </section>
+
         <section class="manifesto band-dark" aria-label="Consierge promise">
           <p class="manifesto-mark" aria-hidden="true">C</p>
           <div class="manifesto-copy reveal">
@@ -276,30 +301,6 @@
             <div><strong data-proof="payments">—</strong><span>founding reservations</span></div>
           </div>
           <p class="proof-status" id="proof-status">Waiting for verified product activity.</p>
-        </section>
-
-        <section class="access section" id="access" aria-labelledby="access-title">
-          <div class="access-card reveal">
-            <div class="access-glow" aria-hidden="true"></div>
-            <div class="access-copy">
-              <p class="eyebrow eyebrow-light">Founding access</p>
-              <h2 id="access-title">Help define a service built to last.</h2>
-              <p>Founding members receive early access, a direct line to the builder, and a voice in the trust model, integrations, and service rituals we establish first.</p>
-              <ul>
-                <li><svg viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9 3 3 7-7"/></svg>Private onboarding</li>
-                <li><svg viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9 3 3 7-7"/></svg>Early product access</li>
-                <li><svg viewBox="0 0 18 18" aria-hidden="true"><path d="m4 9 3 3 7-7"/></svg>Founding-member feedback channel</li>
-              </ul>
-            </div>
-            <div class="access-action">
-              <span class="access-label">90-day private beta</span>
-              <strong>€49 <small>one time</small></strong>
-              <p>Founding access for one private account. Payment terms are shown securely before confirmation.</p>
-              <button class="button button-ivory button-large js-checkout" type="button">Reserve founding access <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11M11 5l5 5-5 5"/></svg></button>
-              <button class="access-account js-open-auth" data-mode="register" type="button">or create a free account first</button>
-              <small>Payment is never taken without your explicit confirmation.</small>
-            </div>
-          </div>
         </section>
 
         <section class="waitlist-strip" aria-labelledby="waitlist-title">
@@ -459,6 +460,11 @@
         <button id="register-tab" role="tab" aria-selected="true" aria-controls="register-panel" type="button">Create account</button>
         <button id="login-tab" role="tab" aria-selected="false" aria-controls="login-panel" type="button">Sign in</button>
       </div>
+      <a class="button button-ivory button-full google-signin" href="api/auth/google">
+        <svg viewBox="0 0 20 20" aria-hidden="true" width="18" height="18"><path d="M19.6 10.23c0-.68-.06-1.36-.19-2.02H10v3.82h5.4a4.6 4.6 0 0 1-2 3.02v2.5h3.23c1.89-1.74 2.97-4.3 2.97-7.32z" fill="#4285F4"/><path d="M10 20c2.7 0 4.96-.9 6.62-2.44l-3.23-2.5c-.9.6-2.05.95-3.39.95-2.6 0-4.81-1.76-5.6-4.13H1.07v2.58A10 10 0 0 0 10 20z" fill="#34A853"/><path d="M4.4 11.88a6 6 0 0 1 0-3.76V5.54H1.07a10 10 0 0 0 0 8.92l3.33-2.58z" fill="#FBBC05"/><path d="M10 3.98c1.47 0 2.79.5 3.82 1.5l2.87-2.87A10 10 0 0 0 1.07 5.54L4.4 8.12C5.19 5.75 7.4 3.98 10 3.98z" fill="#EA4335"/></svg>
+        <span>Continue with Google</span>
+      </a>
+      <div class="auth-divider" aria-hidden="true"><span>or with email</span></div>
       <div class="auth-panel" id="register-panel" role="tabpanel" aria-labelledby="register-tab">
         <form id="register-form">
           <label for="register-name">Your name</label><input id="register-name" name="name" type="text" autocomplete="name" placeholder="First and last name" required>

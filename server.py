@@ -80,6 +80,15 @@ TWILIO_PHONE_NUMBER = os.getenv("TWILIO_PHONE_NUMBER", "")
 TWILIO_API_BASE_URL = os.getenv(
     "TWILIO_API_BASE_URL", "https://api.twilio.com/2010-04-01"
 ).rstrip("/")
+GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
+GOOGLE_OAUTH_CLIENT_SECRET = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
+GOOGLE_OAUTH_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_OAUTH_TOKEN_URL = os.getenv(
+    "GOOGLE_OAUTH_TOKEN_URL", "https://oauth2.googleapis.com/token"
+)
+GOOGLE_OAUTH_USERINFO_URL = os.getenv(
+    "GOOGLE_OAUTH_USERINFO_URL", "https://openidconnect.googleapis.com/v1/userinfo"
+)
 
 EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 rate_windows: dict[str, deque[float]] = defaultdict(deque)
@@ -1031,10 +1040,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def redirect(self, location: str) -> None:
+    def redirect(self, location: str, *, cookie: str | None = None) -> None:
         self.send_response(HTTPStatus.SEE_OTHER)
         self.send_header("Location", location)
         self.send_header("Content-Length", "0")
+        if cookie is not None:
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
 
     def body_json(self) -> dict[str, Any]:
@@ -1190,6 +1201,10 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_proof()
         elif path == "/connect/callback":
             self.handle_composio_callback(query)
+        elif path == "/auth/google":
+            self.handle_google_login()
+        elif path == "/auth/google/callback":
+            self.handle_google_callback(query)
         else:
             self.json_response(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
@@ -1237,6 +1252,87 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_call(data)
         else:
             self.json_response(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+
+    def handle_google_login(self) -> None:
+        if not GOOGLE_OAUTH_CLIENT_ID or not GOOGLE_OAUTH_CLIENT_SECRET:
+            self.redirect(PUBLIC_BASE_URL + "?login=google_unavailable")
+            return
+        if self.rate_limited("google_login", 20, 60):
+            self.json_response(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Try again later"})
+            return
+        state = sign_oauth_state("login", "google_login")
+        self.redirect(
+            GOOGLE_OAUTH_AUTH_URL
+            + "?"
+            + urllib.parse.urlencode(
+                {
+                    "client_id": GOOGLE_OAUTH_CLIENT_ID,
+                    "redirect_uri": PUBLIC_BASE_URL + "api/auth/google/callback",
+                    "response_type": "code",
+                    "scope": "openid email profile",
+                    "state": state,
+                    "prompt": "select_account",
+                }
+            )
+        )
+
+    def handle_google_callback(self, query: dict[str, list[str]]) -> None:
+        state = (query.get("state") or [""])[0]
+        code = (query.get("code") or [""])[0]
+        if verify_oauth_state(state, "google_login") != "login" or not code:
+            self.redirect(PUBLIC_BASE_URL + "?login=google_failed")
+            return
+        try:
+            tokens = external_json(
+                GOOGLE_OAUTH_TOKEN_URL,
+                method="POST",
+                form={
+                    "code": code,
+                    "client_id": GOOGLE_OAUTH_CLIENT_ID,
+                    "client_secret": GOOGLE_OAUTH_CLIENT_SECRET,
+                    "redirect_uri": PUBLIC_BASE_URL + "api/auth/google/callback",
+                    "grant_type": "authorization_code",
+                },
+            )
+            info = external_json(
+                GOOGLE_OAUTH_USERINFO_URL,
+                headers={"Authorization": f"Bearer {tokens['access_token']}"},
+            )
+        except Exception:
+            self.redirect(PUBLIC_BASE_URL + "?login=google_failed")
+            return
+        email = str(info.get("email", "")).strip().lower()[:254]
+        if not EMAIL_RE.match(email) or info.get("email_verified") is not True:
+            self.redirect(PUBLIC_BASE_URL + "?login=google_failed")
+            return
+        name = str(info.get("name") or email.partition("@")[0]).strip()[:100] or "Client"
+        with connect_db() as db:
+            user = db.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        if user:
+            user_id = user["id"]
+            log_event("login", user_id=user_id, details={"method": "google"})
+        else:
+            user_id = "usr_" + secrets.token_urlsafe(12)
+            salt = secrets.token_bytes(16)
+            with connect_db() as db:
+                db.execute(
+                    "INSERT INTO users(id,email,name,password_hash,password_salt,created_at,phone) "
+                    "VALUES(?,?,?,?,?,?,?)",
+                    (
+                        user_id,
+                        email,
+                        name,
+                        password_digest(secrets.token_urlsafe(32), salt),
+                        base64.b64encode(salt).decode(),
+                        now_iso(),
+                        None,
+                    ),
+                )
+            log_event("account_created", user_id=user_id, details={"source": "google"})
+        self.redirect(
+            PUBLIC_BASE_URL + "?login=google",
+            cookie=self.session_cookie(create_session(user_id)),
+        )
 
     def handle_register(self, data: dict[str, Any]) -> None:
         if self.rate_limited("register", 8, 3600):

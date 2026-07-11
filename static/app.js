@@ -795,6 +795,15 @@
     const sessionId = params.get("session_id");
     if (sessionId) verifyCheckout(sessionId);
     if (params.get("checkout") === "cancelled") toast("Checkout was closed. No payment was taken.", "error");
+    const login = params.get("login");
+    if (login) {
+      if (login === "google") toast("Signed in with Google. Welcome.", "success");
+      else if (login === "google_failed") toast("Google sign-in did not complete. Please try again or use email.", "error", 7000);
+      else if (login === "google_unavailable") toast("Google sign-in is being configured. Please use email for now.", "error", 7000);
+      const url = new URL(window.location.href);
+      url.searchParams.delete("login");
+      window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    }
   }
 
   async function init() {

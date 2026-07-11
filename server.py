@@ -237,6 +237,8 @@ def init_db() -> None:
             db.execute("ALTER TABLE users ADD COLUMN phone TEXT")
         if "phone_verified_at" not in columns:
             db.execute("ALTER TABLE users ADD COLUMN phone_verified_at TEXT")
+        if "daily_call_hour_utc" not in columns:
+            db.execute("ALTER TABLE users ADD COLUMN daily_call_hour_utc INTEGER")
         db.execute(
             "CREATE TABLE IF NOT EXISTS phone_verifications ("
             "user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,"
@@ -1051,6 +1053,61 @@ def place_verification_call(phone: str, code: str) -> None:
     )
 
 
+def daily_call_loop() -> None:
+    """Place one scheduled situational call per day to opted-in members."""
+    while True:
+        try:
+            now = datetime.now(timezone.utc)
+            today = now.date().isoformat()
+            with connect_db() as db:
+                due = db.execute(
+                    "SELECT u.* FROM users u JOIN entitlements e ON e.user_id=u.id "
+                    "WHERE u.daily_call_hour_utc=? AND u.phone_verified_at IS NOT NULL "
+                    "AND u.phone IS NOT NULL AND e.offer_id=? AND e.status='active' "
+                    "AND e.ends_at>? AND NOT EXISTS ("
+                    "  SELECT 1 FROM events ev WHERE ev.user_id=u.id "
+                    "  AND ev.event_type='daily_call_placed' AND ev.created_at>=?)",
+                    (now.hour, FOUNDING_OFFER_ID, now_iso(), today),
+                ).fetchall()
+            for user in due:
+                try:
+                    twilio_request(
+                        "/Calls.json",
+                        {
+                            "To": user["phone"],
+                            "From": TWILIO_PHONE_NUMBER,
+                            "Url": PUBLIC_BASE_URL + "api/twilio/voice",
+                            "Method": "POST",
+                        },
+                    )
+                    log_event("daily_call_placed", user_id=user["id"])
+                except Exception:
+                    log_event("daily_call_failed", user_id=user["id"])
+        except Exception:
+            pass
+        time.sleep(300)
+
+
+def call_greeting(user: sqlite3.Row) -> str:
+    with connect_db() as db:
+        latest = db.execute(
+            "SELECT response FROM briefings WHERE user_id=? ORDER BY created_at DESC LIMIT 1",
+            (user["id"],),
+        ).fetchone()
+    hour = datetime.now(timezone.utc).hour
+    daypart = "morning" if 4 <= hour < 11 else "afternoon" if 11 <= hour < 17 else "evening"
+    first = user["name"].split()[0]
+    headline = ""
+    if latest:
+        sentence = latest["response"].split(". ")[0].strip()
+        if 15 < len(sentence) < 180:
+            headline = f" One thing on my radar: {sentence}."
+    return (
+        f"Good {daypart} {first}, it's Consierge.{headline} "
+        "What's on your mind?"
+    )
+
+
 def record_call_turn(
     user_id: str, call_id: str, provider: str, transcript: str, reply: str, hermes_used: bool
 ) -> None:
@@ -1062,24 +1119,83 @@ def record_call_turn(
         )
 
 
+def hermes_voice_turn(
+    user_id: str,
+    name: str,
+    transcript: str,
+    call_history: list[sqlite3.Row],
+    weather: dict[str, Any],
+    connected: dict[str, Any] | None,
+) -> tuple[str, bool]:
+    """A conversational spoken turn: dialogue, not a read-aloud briefing."""
+    system = (
+        "You are Consierge on a live phone call with your client. This is a "
+        "conversation, not a report: respond to what they actually said, in a "
+        "warm, natural spoken register. Keep it under 55 words and one thought "
+        "at a time. Ask a short clarifying or follow-up question when it moves "
+        "things forward. Use the live context only when it is relevant to what "
+        "they said. Never claim access or abilities you do not have; you can "
+        "prepare actions but never execute without explicit approval. No lists, "
+        "no markdown - just speech."
+    )
+    context = safe_json({"weather": weather, "connected_services": connected or {}})
+    messages: list[dict[str, str]] = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": f"(Context for this call - client: {name}. Live context: {context})"},
+        {"role": "assistant", "content": "Understood. I'm on the call now."},
+    ]
+    for row in call_history:
+        if row["transcript"] and row["transcript"] != "(call opened)":
+            messages.append({"role": "user", "content": row["transcript"][:500]})
+        messages.append({"role": "assistant", "content": row["reply"][:500]})
+    messages.append({"role": "user", "content": transcript[:1000]})
+    if not HERMES_API_KEY:
+        return fallback_brief(name, transcript, weather), False
+    try:
+        result = external_json(
+            HERMES_URL,
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {HERMES_API_KEY}",
+                "X-Hermes-Session-Key": f"consierge:{user_id}",
+            },
+            payload={
+                "model": "hermes-agent",
+                "messages": messages,
+                "temperature": 0.5,
+                "stream": False,
+            },
+            timeout=50,
+        )
+        text = result["choices"][0]["message"]["content"].strip()
+        if text:
+            return text, True
+    except Exception:
+        pass
+    return fallback_brief(name, transcript, weather), False
+
+
 def voice_turn_reply(
     user: sqlite3.Row, transcript: str, *, call_id: str = "", provider: str = ""
 ) -> tuple[str, bool]:
-    """One situationally aware Hermes turn for a live phone call, any provider."""
+    """One situationally aware dialogue turn for a live phone call, any provider."""
     with connect_db() as db:
         recent = db.execute(
-            "SELECT response,location FROM briefings WHERE user_id=? "
-            "ORDER BY created_at DESC LIMIT 2",
+            "SELECT location FROM briefings WHERE user_id=? AND location != '' "
+            "ORDER BY created_at DESC LIMIT 1",
             (user["id"],),
-        ).fetchall()
-    history = [row["response"] for row in recent]
-    last_location = next((row["location"] for row in recent if row["location"]), "")
-    reply, hermes_used = hermes_brief(
+        ).fetchone()
+        call_history = db.execute(
+            "SELECT transcript,reply FROM call_turns WHERE user_id=? AND call_id=? "
+            "ORDER BY id ASC LIMIT 12",
+            (user["id"], call_id),
+        ).fetchall() if call_id else []
+    reply, hermes_used = hermes_voice_turn(
         user["id"],
         user["name"],
-        "On a live phone call, the client just said: " + transcript[:1000],
-        live_weather(last_location),
-        history,
+        transcript,
+        call_history,
+        live_weather(recent["location"] if recent else ""),
         composio_context(user["id"]),
     )
     if call_id and provider:
@@ -1318,6 +1434,7 @@ class Handler(BaseHTTPRequestHandler):
             "activated": bool(user["activated_at"]),
             "phone": user["phone"],
             "phone_verified": bool(user["phone_verified_at"]),
+            "daily_call_hour_utc": user["daily_call_hour_utc"],
             "integrations": integrations,
             "paid_cents": paid,
             "founding_access": self.entitlement_payload(entitlement),
@@ -1422,6 +1539,8 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_phone_verify(data)
         elif path == "/phone/confirm":
             self.handle_phone_confirm(data)
+        elif path == "/call/daily":
+            self.handle_daily_call_setting(data)
         else:
             self.json_response(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
@@ -2036,6 +2155,42 @@ class Handler(BaseHTTPRequestHandler):
             {"ok": True, "message": "Your number is verified.", "user": self.user_payload(refreshed)},
         )
 
+    def handle_daily_call_setting(self, data: dict[str, Any]) -> None:
+        user = self.require_user()
+        if not user:
+            return
+        enabled = bool(data.get("enabled"))
+        if enabled and (not user["phone_verified_at"] or not self.has_active_entitlement(user["id"])):
+            self.json_response(
+                HTTPStatus.FORBIDDEN,
+                {"error": "Daily calls need a verified phone and active founding access"},
+            )
+            return
+        hour = None
+        if enabled:
+            try:
+                hour = int(data.get("hour_utc", 7)) % 24
+            except (TypeError, ValueError):
+                hour = 7
+        with connect_db() as db:
+            db.execute(
+                "UPDATE users SET daily_call_hour_utc=? WHERE id=?", (hour, user["id"])
+            )
+        log_event(
+            "daily_call_setting", user_id=user["id"], details={"hour_utc": hour}
+        )
+        self.json_response(
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "message": (
+                    f"Consierge will call you daily around {hour:02d}:00 UTC."
+                    if hour is not None
+                    else "Daily calls are off."
+                ),
+            },
+        )
+
     def handle_call(self, data: dict[str, Any]) -> None:
         user = self.require_user()
         if not user:
@@ -2082,18 +2237,10 @@ class Handler(BaseHTTPRequestHandler):
                 "AND created_at >= ?",
                 (user["id"], (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(timespec="seconds")),
             ).fetchone()["n"]
-            latest = db.execute(
-                "SELECT response FROM briefings WHERE user_id=? ORDER BY created_at DESC LIMIT 1",
-                (user["id"],),
-            ).fetchone()
         if recent_calls >= 3:
             self.json_response(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Call limit reached; try later"})
             return
-        brief = latest["response"] if latest else "I am ready for your priorities."
-        greeting = (
-            f"Hello {user['name'].split()[0]}, it's Consierge. {brief[:700]} "
-            "What would you like me to prepare next?"
-        )
+        greeting = call_greeting(user)
         try:
             if twilio_configured():
                 result = twilio_request(
@@ -2197,17 +2344,7 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
         if path == "/twilio/voice":
-            with connect_db() as db:
-                latest = db.execute(
-                    "SELECT response FROM briefings WHERE user_id=? "
-                    "ORDER BY created_at DESC LIMIT 1",
-                    (user["id"],),
-                ).fetchone()
-            brief = latest["response"] if latest else "I am ready for your priorities."
-            greeting = (
-                f"Hello {user['name'].split()[0]}, it's Consierge. {brief[:700]} "
-                "What would you like me to prepare next?"
-            )
+            greeting = call_greeting(user)
             call_sid = str(data.get("CallSid", ""))[:64]
             log_event(
                 "call_answered",
@@ -2652,6 +2789,10 @@ def main() -> None:
     if not APP_SECRET:
         raise SystemExit("CONSIERGE_APP_SECRET is required")
     init_db()
+    if twilio_configured():
+        import threading
+
+        threading.Thread(target=daily_call_loop, daemon=True).start()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"Consierge listening on http://{HOST}:{PORT}", flush=True)
     server.serve_forever()

@@ -636,14 +636,37 @@
     const codeRow = $("#call-code-row");
     const hint = $("#call-verify-hint");
     const button = $("#call-form button[type='submit'] span");
+    const daily = $("#daily-call-toggle");
     if (verified) {
       codeRow.hidden = true;
       hint.hidden = true;
       if (button) button.textContent = "Call me";
       if (state.user?.phone) $("#call-phone").value = state.user.phone;
+      daily.hidden = false;
+      const hour = state.user?.daily_call_hour_utc;
+      daily.textContent = hour === null || hour === undefined
+        ? "Enable the daily morning call"
+        : `Daily call is on (~${String(hour).padStart(2, "0")}:00 UTC) — turn off`;
     } else {
+      daily.hidden = true;
       hint.hidden = false;
       if (button) button.textContent = codeRow.hidden ? "Verify my number" : "Confirm code";
+    }
+  }
+
+  async function toggleDailyCall() {
+    const on = state.user?.daily_call_hour_utc !== null && state.user?.daily_call_hour_utc !== undefined;
+    try {
+      const data = await api("call/daily", {
+        method: "POST",
+        body: JSON.stringify(on ? { enabled: false } : { enabled: true, hour_utc: 7 }),
+      });
+      state.user.daily_call_hour_utc = on ? null : 7;
+      toast(data.message || "Saved.", "success", 6000);
+    } catch (error) {
+      toast(error.message, "error", 7000);
+    } finally {
+      updateCallPanel();
     }
   }
 
@@ -854,6 +877,7 @@
     $("#copy-briefing").addEventListener("click", copyBriefing);
     $("#refresh-events").addEventListener("click", loadEvents);
     $("#refresh-calls").addEventListener("click", loadCalls);
+    $("#daily-call-toggle").addEventListener("click", toggleDailyCall);
     $("#logout-button").addEventListener("click", logout);
     $("#call-form").addEventListener("submit", (event) => {
       event.preventDefault();

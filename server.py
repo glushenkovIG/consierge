@@ -164,6 +164,11 @@ def init_db() -> None:
               expires_at INTEGER NOT NULL,
               created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS login_states (
+              state_hash TEXT PRIMARY KEY,
+              expires_at INTEGER NOT NULL,
+              created_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS payments (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
               user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -963,6 +968,44 @@ def voice_turn_reply(user: sqlite3.Row, transcript: str) -> tuple[str, bool]:
     )
 
 
+def sign_login_state() -> str:
+    issued_at = int(time.time())
+    nonce = secrets.token_urlsafe(24)
+    payload = f"login|google_login|{issued_at}|{nonce}"
+    signature = hmac.new(APP_SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    state = base64.urlsafe_b64encode(f"{payload}|{signature}".encode()).decode().rstrip("=")
+    with connect_db() as db:
+        db.execute(
+            "INSERT INTO login_states(state_hash,expires_at,created_at) VALUES(?,?,?)",
+            (hashlib.sha256(state.encode()).hexdigest(), issued_at + 900, now_iso()),
+        )
+        db.execute("DELETE FROM login_states WHERE expires_at < ?", (issued_at,))
+    return state
+
+
+def verify_login_state(state: str) -> bool:
+    try:
+        padded = state + "=" * (-len(state) % 4)
+        raw = base64.urlsafe_b64decode(padded).decode()
+        marker, provider, stamp, nonce, signature = raw.split("|", 4)
+        payload = f"{marker}|{provider}|{stamp}|{nonce}"
+        expected = hmac.new(
+            APP_SECRET.encode(), payload.encode(), hashlib.sha256
+        ).hexdigest()
+        if not hmac.compare_digest(expected, signature):
+            return False
+        if marker != "login" or provider != "google_login" or abs(time.time() - int(stamp)) > 900:
+            return False
+        with connect_db() as db:
+            consumed = db.execute(
+                "DELETE FROM login_states WHERE state_hash=? AND expires_at>=?",
+                (hashlib.sha256(state.encode()).hexdigest(), int(time.time())),
+            )
+        return consumed.rowcount == 1
+    except Exception:
+        return False
+
+
 def sign_oauth_state(user_id: str, provider: str) -> str:
     issued_at = int(time.time())
     nonce = secrets.token_urlsafe(24)
@@ -1260,7 +1303,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.rate_limited("google_login", 20, 60):
             self.json_response(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Try again later"})
             return
-        state = sign_oauth_state("login", "google_login")
+        state = sign_login_state()
         self.redirect(
             GOOGLE_OAUTH_AUTH_URL
             + "?"
@@ -1279,7 +1322,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle_google_callback(self, query: dict[str, list[str]]) -> None:
         state = (query.get("state") or [""])[0]
         code = (query.get("code") or [""])[0]
-        if verify_oauth_state(state, "google_login") != "login" or not code:
+        if not verify_login_state(state) or not code:
             self.redirect(PUBLIC_BASE_URL + "?login=google_failed")
             return
         try:

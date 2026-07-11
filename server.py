@@ -1165,9 +1165,18 @@ class Handler(BaseHTTPRequestHandler):
             self.json_response(HTTPStatus.OK, {"redirect_url": DODO_CHECKOUT_URL, "url": DODO_CHECKOUT_URL})
             return
         if not STRIPE_SECRET_KEY:
+            log_event(
+                "founding_access_requested",
+                user_id=user["id"],
+                details={"offer": "90_day_private_beta", "price_cents": FOUNDING_PRICE_CENTS},
+            )
             self.json_response(
-                HTTPStatus.SERVICE_UNAVAILABLE,
-                {"error": "Live founding access checkout is being configured", "code": "checkout_setup_required"},
+                HTTPStatus.ACCEPTED,
+                {
+                    "ok": True,
+                    "status": "requested",
+                    "message": "Your founding-access request is recorded. No payment has been taken; we will send the secure checkout when it opens.",
+                },
             )
             return
         auth = base64.b64encode(f"{STRIPE_SECRET_KEY}:".encode()).decode()

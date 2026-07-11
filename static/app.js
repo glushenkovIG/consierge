@@ -548,7 +548,13 @@
         window.location.assign(redirect);
         return;
       }
-      toast(data.message || "Secure checkout is being prepared. Please try again shortly.", "error", 7000);
+      const requested = data.status === "requested";
+      toast(
+        data.message || "Secure checkout is being prepared. Please try again shortly.",
+        requested ? "success" : "error",
+        7000
+      );
+      if (requested) loadEvents();
     } catch (error) {
       toast(error.message, "error", 7000);
     } finally {

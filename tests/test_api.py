@@ -100,8 +100,8 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(proof["totals"]["revenue_cents"], 0)
 
         status, checkout, _ = self.request("POST", "/checkout", {}, cookie)
-        self.assertEqual(status, 503)
-        self.assertEqual(checkout["code"], "checkout_setup_required")
+        self.assertEqual(status, 202)
+        self.assertEqual(checkout["status"], "requested")
 
 
 if __name__ == "__main__":

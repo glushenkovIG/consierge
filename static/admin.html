@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Consierge — Admin</title>
+<style>
+  body { font: 14px/1.5 -apple-system, sans-serif; background:#10251f; color:#eee; margin:0; padding:24px; }
+  h1 { font-size:20px; } h2 { font-size:15px; margin:28px 0 8px; color:#9fc3ae; }
+  table { border-collapse:collapse; width:100%; font-size:12.5px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid rgba(255,255,255,.12); vertical-align:top; }
+  th { color:#9fc3ae; font-weight:600; }
+  td.wrap { max-width:420px; white-space:pre-wrap; word-break:break-word; }
+  .ok { color:#7ee2a8; } .muted { color:#889; }
+  #status { color:#9fc3ae; }
+  button { background:#1c3b31; color:#eee; border:1px solid #2c5546; border-radius:6px; padding:6px 12px; cursor:pointer; }
+</style>
+</head>
+<body>
+<h1>Consierge admin <button onclick="load()">Refresh</button> <span id="status"></span></h1>
+<h2>Users</h2><div id="users"></div>
+<h2>Recent call turns</h2><div id="turns"></div>
+<h2>Recent events</h2><div id="events"></div>
+<script>
+function esc(s){const d=document.createElement("i");d.textContent=s??"";return d.innerHTML;}
+function table(rows, cols){
+  if(!rows.length) return '<p class="muted">Nothing yet.</p>';
+  return '<table><tr>'+cols.map(c=>'<th>'+esc(c[0])+'</th>').join('')+'</tr>'+
+    rows.map(r=>'<tr>'+cols.map(c=>'<td class="'+(c[2]||'')+'">'+(c[1](r)??'')+'</td>').join('')+'</tr>').join('')+'</table>';
+}
+async function load(){
+  const s=document.getElementById("status"); s.textContent="loading…";
+  const r=await fetch("api/admin/overview",{credentials:"same-origin"});
+  if(!r.ok){s.textContent=r.status===401?"Sign in on the main site first, then refresh.":"Not available."; return;}
+  const d=await r.json(); s.textContent=new Date().toLocaleTimeString();
+  document.getElementById("users").innerHTML=table(d.users,[
+    ["Email",u=>esc(u.email)],["Name",u=>esc(u.name)],
+    ["Phone",u=>esc(u.phone||"")+(u.phone_verified_at?' <span class="ok">✓</span>':'')],
+    ["Access",u=>u.access?'<span class="ok">'+esc(u.access)+'</span>':'<span class="muted">—</span>'],
+    ["Paid",u=>u.paid_cents?('€'+(u.paid_cents/100).toFixed(2)):'—'],
+    ["Briefings",u=>u.briefings],["Calls",u=>u.calls],["Turns",u=>u.turns],
+    ["Daily",u=>u.daily_call_hour_utc!=null?String(u.daily_call_hour_utc).padStart(2,"0")+":00Z":"—"],
+    ["Activated",u=>u.activated_at?'<span class="ok">yes</span>':'no'],
+    ["Last seen",u=>esc(u.last_seen||"")],["Joined",u=>esc(u.created_at)]]);
+  document.getElementById("turns").innerHTML=table(d.call_turns,[
+    ["When",t=>esc(t.created_at)],["User",t=>esc(t.email)],["Via",t=>esc(t.provider)],
+    ["Client said",t=>esc(t.transcript),"wrap"],["Consierge replied",t=>esc(t.reply),"wrap"],
+    ["Hermes",t=>t.hermes_used?"✓":"—"]]);
+  document.getElementById("events").innerHTML=table(d.events,[
+    ["When",e=>esc(e.created_at)],["User",e=>esc(e.email||"—")],
+    ["Event",e=>esc(e.event_type)],["Details",e=>esc(e.details),"wrap"]]);
+}
+load();
+</script>
+</body>
+</html>

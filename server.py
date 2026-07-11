@@ -1524,6 +1524,8 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_integrations()
         elif path == "/calls":
             self.handle_calls()
+        elif path == "/admin/overview":
+            self.handle_admin_overview()
         elif path in ("/events", "/audit"):
             self.handle_events()
         elif path == "/briefing":
@@ -1896,6 +1898,59 @@ class Handler(BaseHTTPRequestHandler):
                 "created_at": row["created_at"],
             }
         self.json_response(HTTPStatus.OK, {"briefing": payload})
+
+    def handle_admin_overview(self) -> None:
+        user = self.require_user()
+        if not user:
+            return
+        admins = {
+            email.strip().lower()
+            for email in os.getenv(
+                "CONSIERGE_ADMIN_EMAILS", "ivan.glushenkov.data@gmail.com"
+            ).split(",")
+            if email.strip()
+        }
+        if user["email"].lower() not in admins:
+            self.json_response(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+            return
+        with connect_db() as db:
+            users = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT u.id,u.name,u.email,u.phone,u.phone_verified_at,"
+                    "u.created_at,u.activated_at,u.daily_call_hour_utc,"
+                    "(SELECT COUNT(*) FROM briefings b WHERE b.user_id=u.id) briefings,"
+                    "(SELECT COUNT(DISTINCT call_id) FROM call_turns c WHERE c.user_id=u.id) calls,"
+                    "(SELECT COUNT(*) FROM call_turns c WHERE c.user_id=u.id) turns,"
+                    "(SELECT e.status FROM entitlements e WHERE e.user_id=u.id "
+                    " AND e.offer_id=? LIMIT 1) access,"
+                    "(SELECT COALESCE(SUM(amount_cents-refunded_cents),0) FROM payments p "
+                    " WHERE p.user_id=u.id AND p.livemode=1 AND p.disputed=0) paid_cents,"
+                    "(SELECT MAX(ev.created_at) FROM events ev WHERE ev.user_id=u.id) last_seen "
+                    "FROM users u ORDER BY u.created_at DESC LIMIT 200",
+                    (FOUNDING_OFFER_ID,),
+                )
+            ]
+            events = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT e.created_at,e.event_type,e.details,u.email "
+                    "FROM events e LEFT JOIN users u ON u.id=e.user_id "
+                    "ORDER BY e.id DESC LIMIT 80"
+                )
+            ]
+            turns = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT c.created_at,u.email,c.call_id,c.provider,"
+                    "c.transcript,c.reply,c.hermes_used "
+                    "FROM call_turns c JOIN users u ON u.id=c.user_id "
+                    "ORDER BY c.id DESC LIMIT 60"
+                )
+            ]
+        self.json_response(
+            HTTPStatus.OK, {"users": users, "events": events, "call_turns": turns}
+        )
 
     def handle_calls(self) -> None:
         user = self.require_user()

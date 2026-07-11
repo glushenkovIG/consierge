@@ -93,6 +93,7 @@ ELEVENLABS_TTS_URL = os.getenv(
     "ELEVENLABS_TTS_URL", "https://api.elevenlabs.io/v1/text-to-speech"
 )
 VOICE_AUDIO_DIR = Path(os.getenv("CONSIERGE_AUDIO_DIR", str(DB_PATH.parent / "audio")))
+EVENING_CHECKIN_HOUR_UTC = int(os.getenv("EVENING_CHECKIN_HOUR_UTC", "18"))
 GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
 GOOGLE_OAUTH_CLIENT_SECRET = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
 GOOGLE_OAUTH_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -1089,6 +1090,30 @@ def daily_call_loop() -> None:
                     log_event("daily_call_placed", user_id=user["id"])
                 except Exception:
                     log_event("daily_call_failed", user_id=user["id"])
+            if now.hour == EVENING_CHECKIN_HOUR_UTC:
+                with connect_db() as db:
+                    checkins = db.execute(
+                        "SELECT u.* FROM users u JOIN entitlements e ON e.user_id=u.id "
+                        "WHERE u.phone_verified_at IS NOT NULL AND u.phone IS NOT NULL "
+                        "AND e.offer_id=? AND e.status='active' AND e.ends_at>? "
+                        "AND NOT EXISTS (SELECT 1 FROM events ev WHERE ev.user_id=u.id "
+                        "AND ev.event_type='evening_call_placed' AND ev.created_at>=?)",
+                        (FOUNDING_OFFER_ID, now_iso(), today),
+                    ).fetchall()
+                for user in checkins:
+                    try:
+                        twilio_request(
+                            "/Calls.json",
+                            {
+                                "To": user["phone"],
+                                "From": TWILIO_PHONE_NUMBER,
+                                "Url": PUBLIC_BASE_URL + "api/twilio/checkin",
+                                "Method": "POST",
+                            },
+                        )
+                        log_event("evening_call_placed", user_id=user["id"])
+                    except Exception:
+                        log_event("evening_call_failed", user_id=user["id"])
         except Exception:
             pass
         time.sleep(300)
@@ -1552,7 +1577,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/stripe/webhook":
             self.handle_stripe_webhook()
             return
-        if path in ("/twilio/voice", "/twilio/turn"):
+        if path in ("/twilio/voice", "/twilio/turn", "/twilio/checkin"):
             self.handle_twilio_voice(path)
             return
         if self.rate_limited(path, 40, 60):
@@ -2469,8 +2494,16 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 )
                 return
-        if path == "/twilio/voice":
-            greeting = call_greeting(user)
+        if path in ("/twilio/voice", "/twilio/checkin"):
+            if path == "/twilio/checkin":
+                first = user["name"].split()[0]
+                greeting = (
+                    f"Good evening {first}, it's Consierge. How are you, darling? "
+                    "Take it easy on yourself today. Anything I can take off "
+                    "your plate before tomorrow?"
+                )
+            else:
+                greeting = call_greeting(user)
             call_sid = str(data.get("CallSid", ""))[:64]
             log_event(
                 "call_answered",

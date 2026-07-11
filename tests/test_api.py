@@ -649,5 +649,169 @@ class StripeWebhookTest(unittest.TestCase):
         self.assertEqual(response["status"], "refunded")
 
 
+class TwilioVoiceTest(unittest.TestCase):
+    auth_token = "twilio-test-auth-token-only"
+    public_base = "https://consierge.test/consierge/"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.port = free_port()
+        env = os.environ.copy()
+        env.update(
+            {
+                "CONSIERGE_PORT": str(cls.port),
+                "CONSIERGE_DB": str(Path(cls.tmp.name) / "twilio-test.sqlite3"),
+                "CONSIERGE_APP_SECRET": "twilio-test-secret-only",
+                "CONSIERGE_PUBLIC_BASE_URL": cls.public_base,
+                "HERMES_API_KEY": "",
+                "COMPOSIO_API_KEY": "",
+                "STRIPE_SECRET_KEY": "",
+                "TWILIO_ACCOUNT_SID": "ACtestonly",
+                "TWILIO_AUTH_TOKEN": cls.auth_token,
+                "TWILIO_PHONE_NUMBER": "+13500000000",
+            }
+        )
+        cls.process = subprocess.Popen(
+            ["python3", str(ROOT / "server.py")],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=None,
+        )
+        for _ in range(50):
+            try:
+                cls.request_json("GET", "/health")
+                break
+            except Exception:
+                time.sleep(0.1)
+        else:
+            raise RuntimeError("Twilio test API did not start")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.process.terminate()
+        cls.process.wait(timeout=5)
+        cls.tmp.cleanup()
+
+    @classmethod
+    def request_json(cls, method: str, path: str, body=None, cookie: str | None = None):
+        data = json.dumps(body).encode() if body is not None else None
+        headers = {"Content-Type": "application/json"}
+        if cookie:
+            headers["Cookie"] = cookie
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{cls.port}{path}", data=data, headers=headers, method=method
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as response:
+                return response.status, json.loads(response.read()), response.headers
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read()), error.headers
+
+    @classmethod
+    def send_twilio_form(cls, path: str, form: dict, *, valid_signature: bool = True):
+        params = sorted(form.items())
+        payload = cls.public_base + "api" + path + "".join(k + v for k, v in params)
+        import base64 as b64
+
+        digest = b64.b64encode(
+            hmac.new(cls.auth_token.encode(), payload.encode(), hashlib.sha1).digest()
+        ).decode()
+        if not valid_signature:
+            digest = "invalid-signature"
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{cls.port}{path}",
+            data=urllib.parse.urlencode(form).encode(),
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-Twilio-Signature": digest,
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as response:
+                return response.status, response.read().decode()
+        except urllib.error.HTTPError as error:
+            return error.code, error.read().decode()
+
+    def test_signature_and_caller_gating(self) -> None:
+        form = {
+            "CallSid": "CAtest0000000000000000000000000000",
+            "To": "+41760000001",
+            "From": "+13500000000",
+        }
+        status, body = self.send_twilio_form("/twilio/voice", form, valid_signature=False)
+        self.assertEqual(status, 401)
+
+        status, body = self.send_twilio_form("/twilio/voice", form)
+        self.assertEqual(status, 200)
+        self.assertIn("does not recognize the caller", body)
+        self.assertIn("<Hangup/>", body)
+
+    def test_recognized_caller_gets_gathered_briefing_loop(self) -> None:
+        status, _, headers = self.request_json(
+            "POST",
+            "/register",
+            {
+                "name": "Twilio Tester",
+                "email": "twilio-tester@consierge.test",
+                "password": "long-enough-password",
+                "phone": "+41760000002",
+            },
+        )
+        self.assertEqual(status, 201)
+        cookie = headers.get("Set-Cookie").split(";", 1)[0]
+        status, _, _ = self.request_json(
+            "POST",
+            "/brief",
+            {"request": "Prepare my situational phone briefing", "location": ""},
+            cookie,
+        )
+        self.assertEqual(status, 201)
+
+        import sqlite3
+
+        now = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
+        later = time.strftime(
+            "%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() + 90 * 86400)
+        )
+        with sqlite3.connect(Path(self.tmp.name) / "twilio-test.sqlite3") as db:
+            user_id = db.execute(
+                "SELECT id FROM users WHERE email='twilio-tester@consierge.test'"
+            ).fetchone()[0]
+            db.execute(
+                "INSERT INTO entitlements("
+                "user_id,offer_id,source_payment_reference,status,starts_at,ends_at,"
+                "created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+                (
+                    user_id,
+                    "founding_access_90_day",
+                    "cs_test_twilio_entitlement",
+                    "active",
+                    now,
+                    later,
+                    now,
+                    now,
+                ),
+            )
+
+        form = {
+            "CallSid": "CAtest0000000000000000000000000001",
+            "To": "+41760000002",
+            "From": "+13500000000",
+        }
+        status, body = self.send_twilio_form("/twilio/voice", form)
+        self.assertEqual(status, 200)
+        self.assertIn("it's Consierge", body)
+        self.assertIn("<Gather", body)
+        self.assertIn("api/twilio/turn", body)
+
+        turn = dict(form, SpeechResult="What matters most this afternoon?")
+        status, body = self.send_twilio_form("/twilio/turn", turn)
+        self.assertEqual(status, 200)
+        self.assertIn("<Gather", body)
+        self.assertIn("decision-ready", body)
+
+
 if __name__ == "__main__":
     unittest.main()

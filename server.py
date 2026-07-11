@@ -74,6 +74,12 @@ AGENTPHONE_AGENT_ID = os.getenv("AGENTPHONE_AGENT_ID", "")
 AGENTPHONE_NUMBER_ID = os.getenv("AGENTPHONE_NUMBER_ID", "")
 AGENTPHONE_PHONE_NUMBER = os.getenv("AGENTPHONE_PHONE_NUMBER", "")
 AGENTPHONE_WEBHOOK_SECRET = os.getenv("AGENTPHONE_WEBHOOK_SECRET", "")
+TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID", "")
+TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN", "")
+TWILIO_PHONE_NUMBER = os.getenv("TWILIO_PHONE_NUMBER", "")
+TWILIO_API_BASE_URL = os.getenv(
+    "TWILIO_API_BASE_URL", "https://api.twilio.com/2010-04-01"
+).rstrip("/")
 
 EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 rate_windows: dict[str, deque[float]] = defaultdict(deque)
@@ -866,6 +872,88 @@ def agentphone_request(path: str, payload: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def twilio_configured() -> bool:
+    return bool(TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and TWILIO_PHONE_NUMBER)
+
+
+def twilio_request(path: str, form: dict[str, Any]) -> dict[str, Any]:
+    if not twilio_configured():
+        raise ValueError("Twilio is not configured")
+    auth = base64.b64encode(
+        f"{TWILIO_ACCOUNT_SID}:{TWILIO_AUTH_TOKEN}".encode()
+    ).decode()
+    request = urllib.request.Request(
+        f"{TWILIO_API_BASE_URL}/Accounts/{TWILIO_ACCOUNT_SID}{path}",
+        method="POST",
+        headers={
+            "Authorization": f"Basic {auth}",
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+        data=urllib.parse.urlencode(form).encode(),
+    )
+    with urllib.request.urlopen(request, timeout=25) as response:
+        return json.loads(response.read().decode())
+
+
+def verify_twilio_signature(url: str, params: list[tuple[str, str]], signature: str) -> bool:
+    """Validate Twilio's X-Twilio-Signature over the public URL and POST params."""
+    if not TWILIO_AUTH_TOKEN or not signature:
+        return False
+    payload = url + "".join(key + value for key, value in sorted(params))
+    expected = base64.b64encode(
+        hmac.new(TWILIO_AUTH_TOKEN.encode(), payload.encode(), hashlib.sha1).digest()
+    ).decode()
+    return hmac.compare_digest(expected, signature)
+
+
+def twiml_escape(text: str) -> str:
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+
+
+def twiml_gather(text: str) -> str:
+    action = PUBLIC_BASE_URL + "api/twilio/turn"
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?><Response>'
+        f'<Say voice="Polly.Joanna">{twiml_escape(text)}</Say>'
+        f'<Gather input="speech" action="{twiml_escape(action)}" method="POST" '
+        'speechTimeout="auto" language="en-US"/>'
+        '<Say voice="Polly.Joanna">Call Consierge back whenever you need me. Goodbye.</Say>'
+        "</Response>"
+    )
+
+
+def twiml_hangup(text: str) -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?><Response>'
+        f'<Say voice="Polly.Joanna">{twiml_escape(text)}</Say><Hangup/></Response>'
+    )
+
+
+def voice_turn_reply(user: sqlite3.Row, transcript: str) -> tuple[str, bool]:
+    """One situationally aware Hermes turn for a live phone call, any provider."""
+    with connect_db() as db:
+        recent = db.execute(
+            "SELECT response,location FROM briefings WHERE user_id=? "
+            "ORDER BY created_at DESC LIMIT 2",
+            (user["id"],),
+        ).fetchall()
+    history = [row["response"] for row in recent]
+    last_location = next((row["location"] for row in recent if row["location"]), "")
+    return hermes_brief(
+        user["id"],
+        user["name"],
+        "On a live phone call, the client just said: " + transcript[:1000],
+        live_weather(last_location),
+        history,
+        composio_context(user["id"]),
+    )
+
+
 def sign_oauth_state(user_id: str, provider: str) -> str:
     issued_at = int(time.time())
     nonce = secrets.token_urlsafe(24)
@@ -1113,6 +1201,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/stripe/webhook":
             self.handle_stripe_webhook()
+            return
+        if path in ("/twilio/voice", "/twilio/turn"):
+            self.handle_twilio_voice(path)
             return
         if self.rate_limited(path, 40, 60):
             self.json_response(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Please slow down"})
@@ -1527,7 +1618,9 @@ class Handler(BaseHTTPRequestHandler):
                 {"error": "Use an international phone number, for example +33612345678"},
             )
             return
-        if not all((AGENTPHONE_API_KEY, AGENTPHONE_AGENT_ID, AGENTPHONE_NUMBER_ID)):
+        if not twilio_configured() and not all(
+            (AGENTPHONE_API_KEY, AGENTPHONE_AGENT_ID, AGENTPHONE_NUMBER_ID)
+        ):
             self.json_response(
                 HTTPStatus.SERVICE_UNAVAILABLE,
                 {"error": "The private call line is being configured", "code": "call_setup_required"},
@@ -1552,21 +1645,38 @@ class Handler(BaseHTTPRequestHandler):
             "What would you like me to prepare next?"
         )
         try:
-            result = agentphone_request(
-                "/calls",
-                {
-                    "agentId": AGENTPHONE_AGENT_ID,
-                    "toNumber": phone,
-                    "fromNumberId": AGENTPHONE_NUMBER_ID,
-                    "initialGreeting": greeting,
-                },
-            )
+            if twilio_configured():
+                result = twilio_request(
+                    "/Calls.json",
+                    {
+                        "To": phone,
+                        "From": TWILIO_PHONE_NUMBER,
+                        "Url": PUBLIC_BASE_URL + "api/twilio/voice",
+                        "Method": "POST",
+                    },
+                )
+                provider = "twilio"
+                call_id = result.get("sid")
+                from_number = TWILIO_PHONE_NUMBER
+            else:
+                result = agentphone_request(
+                    "/calls",
+                    {
+                        "agentId": AGENTPHONE_AGENT_ID,
+                        "toNumber": phone,
+                        "fromNumberId": AGENTPHONE_NUMBER_ID,
+                        "initialGreeting": greeting,
+                    },
+                )
+                provider = "agentphone"
+                call_id = result.get("id")
+                from_number = AGENTPHONE_PHONE_NUMBER
             with connect_db() as db:
                 db.execute("UPDATE users SET phone=? WHERE id=?", (phone, user["id"]))
             log_event(
                 "call_started",
                 user_id=user["id"],
-                details={"provider": "agentphone", "call_id": result.get("id")},
+                details={"provider": provider, "call_id": call_id},
             )
             self.json_response(
                 HTTPStatus.CREATED,
@@ -1574,12 +1684,99 @@ class Handler(BaseHTTPRequestHandler):
                     "ok": True,
                     "status": "calling",
                     "message": "Consierge is calling now with your live briefing.",
-                    "call_id": result.get("id"),
-                    "from": AGENTPHONE_PHONE_NUMBER or None,
+                    "call_id": call_id,
+                    "from": from_number or None,
                 },
             )
         except Exception:
             self.json_response(HTTPStatus.BAD_GATEWAY, {"error": "The call could not be started"})
+
+    def twiml_response(self, xml: str) -> None:
+        body = xml.encode()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/xml; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def handle_twilio_voice(self, path: str) -> None:
+        try:
+            raw = self.raw_body()
+        except ValueError:
+            self.json_response(HTTPStatus.BAD_REQUEST, {"error": "Invalid request"})
+            return
+        params = urllib.parse.parse_qsl(raw.decode(), keep_blank_values=True)
+        if not verify_twilio_signature(
+            PUBLIC_BASE_URL + "api" + path,
+            params,
+            self.headers.get("X-Twilio-Signature", ""),
+        ):
+            self.json_response(HTTPStatus.UNAUTHORIZED, {"error": "Invalid signature"})
+            return
+        data = dict(params)
+        candidate_phones = [
+            phone
+            for phone in (
+                normalize_phone(str(data.get(key, ""))) for key in ("To", "From")
+            )
+            if phone and phone != TWILIO_PHONE_NUMBER
+        ]
+        user = None
+        if candidate_phones:
+            with connect_db() as db:
+                placeholders = ",".join("?" for _ in candidate_phones)
+                user = db.execute(
+                    f"SELECT * FROM users WHERE phone IN ({placeholders}) LIMIT 1",
+                    candidate_phones,
+                ).fetchone()
+        if not user:
+            self.twiml_response(
+                twiml_hangup(
+                    "This private line does not recognize the caller. "
+                    "Please use the Consierge app first."
+                )
+            )
+            return
+        if not self.has_active_entitlement(user["id"]):
+            self.twiml_response(
+                twiml_hangup(
+                    "Your private-service access is not active. "
+                    "Please renew in the Consierge app."
+                )
+            )
+            return
+        if path == "/twilio/voice":
+            with connect_db() as db:
+                latest = db.execute(
+                    "SELECT response FROM briefings WHERE user_id=? "
+                    "ORDER BY created_at DESC LIMIT 1",
+                    (user["id"],),
+                ).fetchone()
+            brief = latest["response"] if latest else "I am ready for your priorities."
+            greeting = (
+                f"Hello {user['name'].split()[0]}, it's Consierge. {brief[:700]} "
+                "What would you like me to prepare next?"
+            )
+            log_event(
+                "call_answered",
+                user_id=user["id"],
+                details={"provider": "twilio", "call_id": str(data.get("CallSid", ""))[:64]},
+            )
+            self.twiml_response(twiml_gather(greeting))
+            return
+        transcript = str(data.get("SpeechResult", "")).strip()
+        if not transcript:
+            self.twiml_response(
+                twiml_gather("I didn't catch that. Please say it once more.")
+            )
+            return
+        reply, hermes_used = voice_turn_reply(user, transcript)
+        log_event(
+            "phone_turn",
+            user_id=user["id"],
+            details={"hermes_used": hermes_used, "channel": "voice", "provider": "twilio"},
+        )
+        self.twiml_response(twiml_gather(reply))
 
     def handle_agentphone_webhook(self) -> None:
         try:
@@ -1665,24 +1862,7 @@ class Handler(BaseHTTPRequestHandler):
         if not transcript:
             self.json_response(HTTPStatus.OK, {"text": "I didn't catch that. Please say it once more."})
             return
-        with connect_db() as db:
-            recent = db.execute(
-                "SELECT response,location FROM briefings WHERE user_id=? "
-                "ORDER BY created_at DESC LIMIT 2",
-                (user["id"],),
-            ).fetchall()
-        history = [row["response"] for row in recent]
-        last_location = next(
-            (row["location"] for row in recent if row["location"]), ""
-        )
-        reply, hermes_used = hermes_brief(
-            user["id"],
-            user["name"],
-            "On a live phone call, the client just said: " + transcript[:1000],
-            live_weather(last_location),
-            history,
-            composio_context(user["id"]),
-        )
+        reply, hermes_used = voice_turn_reply(user, transcript)
         log_event(
             "phone_turn",
             user_id=user["id"],

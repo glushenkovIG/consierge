@@ -50,7 +50,7 @@
 |---|---|---|
 | Hermes (eligibility) | Live | Service status + live briefing response |
 | Dodo Payments | Not integrated; no partner power-up claimed | A real Dodo transaction would be required |
-| Stripe | Webhook-backed integration ready; live account key/catalog pending | Dedicated live Product/Price and an independent paid transaction |
+| Stripe | LIVE: dedicated Product/Price (`price_1Ts1Y134Yg3URJegbAhhM7zl`, €49) + signed webhook fulfillment deployed | An independent paid transaction |
 | ElevenLabs | Not integrated | Real voice work, not a decorative clip |
 | Convex | Not used | SQLite is the current source of truth |
 | Linkup | Not used | Open-Meteo provides live weather; this earns no Linkup power-up |
@@ -61,7 +61,7 @@
 
 | Priority | Owner | Action | Expected scoring impact | Confidence |
 |---:|---|---|---:|---:|
-| 1 | Founder | Connect the existing live Stripe account and land one independent customer payment | Direct Revenue-track proof; no Dodo partner power-up claimed | 98% rule confidence |
+| 1 | Founder | ✅ Live Stripe connected (catalog + webhook deployed) — now land one independent customer payment | Direct Revenue-track proof; no Dodo partner power-up claimed | 98% rule confidence |
 | 2 | Founder | Recruit 26 real users through account + first briefing | Moves signup level from L2 to L3: +20 points | 95% |
 | 3 | Founder | Complete one Google connection and one actual phone call on the judge device | Protects live-quality and Hermes eligibility proof | 95% |
 | 4 | Founder | Capture a 30-second call-demo clip and publish it | Cross-track distribution upside, capped at +50 | 80% |

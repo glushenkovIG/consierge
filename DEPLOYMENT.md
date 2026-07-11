@@ -37,6 +37,10 @@ schema changes. Never copy credentials into the repository or release tree.
 - AgentPhone's per-agent webhook points to
   `/consierge/api/agentphone/webhook`; updating it rotates the HMAC secret, so
   update the server env and restart the API atomically.
-- Set `DODO_CHECKOUT_URL` in `/etc/consierge/app.env` and restart the API to
-  enable the revenue checkout.
-
+- Stripe uses a dedicated Consierge Product and one-time Price. Store their IDs,
+  the restricted/live secret key, and the signing secret for the endpoint at
+  `/consierge/api/stripe/webhook` in `/etc/consierge/app.env`, then restart the
+  API. Only signed live-mode payments matching that catalog price enter proof.
+  Subscribe the endpoint to Checkout completion/async-payment events plus
+  `charge.refunded` and `charge.dispute.*` so net revenue and access reconcile.
+- `DODO_CHECKOUT_URL` remains a fallback only when Stripe is not configured.

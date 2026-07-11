@@ -11,7 +11,7 @@ Trusted, situationally aware, phone-first private agent for people planning a
 - Live weather plus optional Google Calendar / Microsoft Outlook context
 - Hermes as the runtime for every briefing and phone turn
 - AgentPhone callback flow with signed, replay-protected webhooks
-- Optional Dodo or Stripe checkout adapter
+- Stripe catalog-backed Checkout with signed, idempotent webhook fulfillment
 - Privacy-safe public proof metrics and per-user audit history
 
 ## Local run
@@ -31,6 +31,10 @@ Composio entity IDs come only from authenticated server sessions. OAuth state
 is signed and expires after 15 minutes. Provider tokens never enter this app.
 AgentPhone webhooks require HMAC-SHA256 signatures and reject replays. Hermes is
 unprivileged, loopback-only, bearer-authenticated, and has no host toolsets.
+Stripe revenue is accepted only from signed Checkout events that match the
+configured live price, offer, amount, currency, and authenticated Consierge user.
+Signed refund and dispute events reduce public net revenue and revoke access;
+merchant-won disputes restore an otherwise valid, unexpired entitlement.
 
 ## Revenue-track proof
 

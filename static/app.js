@@ -548,6 +548,12 @@
         window.location.assign(redirect);
         return;
       }
+      if (data.paid || data.status === "complete") {
+        toast(data.message || "Your founding access is confirmed.", "success", 7000);
+        loadEvents();
+        loadProof();
+        return;
+      }
       const requested = data.status === "requested";
       toast(
         data.message || "Secure checkout is being prepared. Please try again shortly.",

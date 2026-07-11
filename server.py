@@ -50,6 +50,22 @@ COMPOSIO_AUTH_CONFIGS = {
 COMPOSIO_TOOLKITS = {"google": "googlecalendar", "microsoft": "outlook"}
 DODO_CHECKOUT_URL = os.getenv("DODO_CHECKOUT_URL", "")
 STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY", "")
+STRIPE_API_VERSION = os.getenv("STRIPE_API_VERSION", "2026-02-25.clover")
+STRIPE_API_BASE_URL = os.getenv(
+    "STRIPE_API_BASE_URL", "https://api.stripe.com/v1"
+).rstrip("/")
+STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "")
+STRIPE_PRODUCT_ID = os.getenv("STRIPE_PRODUCT_ID", "")
+STRIPE_PRICE_ID = os.getenv("STRIPE_PRICE_ID", "")
+STRIPE_PRICE_LOOKUP_KEY = os.getenv(
+    "STRIPE_PRICE_LOOKUP_KEY", "consierge_founding_access_eur_4900"
+)
+STRIPE_LIVE_MODE_REQUIRED = os.getenv("STRIPE_LIVE_MODE_REQUIRED", "true").lower() not in (
+    "0",
+    "false",
+    "no",
+)
+FOUNDING_OFFER_ID = "founding_access_90_day"
 FOUNDING_PRICE_CENTS = int(os.getenv("FOUNDING_PRICE_CENTS", "4900"))
 FOUNDING_CURRENCY = os.getenv("FOUNDING_CURRENCY", "eur").lower()
 AGENTPHONE_API_KEY = os.getenv("AGENTPHONE_API_KEY", "")
@@ -126,6 +142,13 @@ def init_db() -> None:
               updated_at TEXT NOT NULL,
               UNIQUE(user_id, provider)
             );
+            CREATE TABLE IF NOT EXISTS oauth_states (
+              state_hash TEXT PRIMARY KEY,
+              user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+              provider TEXT NOT NULL,
+              expires_at INTEGER NOT NULL,
+              created_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS payments (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
               user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -134,7 +157,26 @@ def init_db() -> None:
               amount_cents INTEGER NOT NULL,
               currency TEXT NOT NULL,
               status TEXT NOT NULL,
+              offer_id TEXT,
+              livemode INTEGER NOT NULL DEFAULT 0,
+              customer_reference TEXT,
+              payment_intent_reference TEXT,
+              refunded_cents INTEGER NOT NULL DEFAULT 0,
+              disputed INTEGER NOT NULL DEFAULT 0,
+              dispute_reference TEXT,
               created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS entitlements (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+              offer_id TEXT NOT NULL,
+              source_payment_reference TEXT NOT NULL,
+              status TEXT NOT NULL,
+              starts_at TEXT NOT NULL,
+              ends_at TEXT NOT NULL,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              UNIQUE(user_id, offer_id)
             );
             CREATE TABLE IF NOT EXISTS waitlist (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -150,6 +192,29 @@ def init_db() -> None:
         columns = {row["name"] for row in db.execute("PRAGMA table_info(users)")}
         if "phone" not in columns:
             db.execute("ALTER TABLE users ADD COLUMN phone TEXT")
+        payment_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(payments)")
+        }
+        if "offer_id" not in payment_columns:
+            db.execute("ALTER TABLE payments ADD COLUMN offer_id TEXT")
+        if "livemode" not in payment_columns:
+            db.execute(
+                "ALTER TABLE payments ADD COLUMN livemode INTEGER NOT NULL DEFAULT 0"
+            )
+        if "customer_reference" not in payment_columns:
+            db.execute("ALTER TABLE payments ADD COLUMN customer_reference TEXT")
+        if "payment_intent_reference" not in payment_columns:
+            db.execute("ALTER TABLE payments ADD COLUMN payment_intent_reference TEXT")
+        if "refunded_cents" not in payment_columns:
+            db.execute(
+                "ALTER TABLE payments ADD COLUMN refunded_cents INTEGER NOT NULL DEFAULT 0"
+            )
+        if "disputed" not in payment_columns:
+            db.execute(
+                "ALTER TABLE payments ADD COLUMN disputed INTEGER NOT NULL DEFAULT 0"
+            )
+        if "dispute_reference" not in payment_columns:
+            db.execute("ALTER TABLE payments ADD COLUMN dispute_reference TEXT")
 
 
 def password_digest(password: str, salt: bytes) -> str:
@@ -239,6 +304,373 @@ def external_json(
     req = urllib.request.Request(url, data=body, headers=request_headers, method=method)
     with urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context()) as res:
         return json.loads(res.read().decode())
+
+
+def stripe_request(
+    path: str,
+    *,
+    method: str = "GET",
+    form: dict[str, Any] | None = None,
+    idempotency_key: str | None = None,
+) -> dict[str, Any]:
+    if not STRIPE_SECRET_KEY:
+        raise ValueError("Stripe is not configured")
+    auth = base64.b64encode(f"{STRIPE_SECRET_KEY}:".encode()).decode()
+    headers = {
+        "Authorization": f"Basic {auth}",
+        "Stripe-Version": STRIPE_API_VERSION,
+    }
+    if idempotency_key:
+        headers["Idempotency-Key"] = idempotency_key
+    return external_json(
+        STRIPE_API_BASE_URL + "/" + path.lstrip("/"),
+        method=method,
+        headers=headers,
+        form=form,
+    )
+
+
+def retrieve_stripe_checkout_session(session_id: str) -> dict[str, Any]:
+    if not session_id.startswith("cs_"):
+        raise ValueError("Invalid Checkout Session")
+    query = urllib.parse.urlencode(
+        [("expand[]", "line_items.data.price.product")]
+    )
+    return stripe_request(
+        "checkout/sessions/" + urllib.parse.quote(session_id) + "?" + query
+    )
+
+
+def retrieve_stripe_adjustment(
+    event_type: str, stripe_object: dict[str, Any]
+) -> dict[str, Any]:
+    object_id = stripe_id(stripe_object.get("id"))
+    if event_type == "charge.refunded" and object_id.startswith("ch_"):
+        return stripe_request("charges/" + urllib.parse.quote(object_id))
+    if event_type.startswith("charge.dispute.") and object_id.startswith("du_"):
+        return stripe_request("disputes/" + urllib.parse.quote(object_id))
+    raise ValueError("Invalid Stripe adjustment")
+
+
+def is_consierge_payment_intent(payment_intent_id: str) -> bool:
+    if not payment_intent_id.startswith("pi_"):
+        return False
+    payment_intent = stripe_request(
+        "payment_intents/" + urllib.parse.quote(payment_intent_id)
+    )
+    metadata = payment_intent.get("metadata") or {}
+    return (
+        metadata.get("app") == "consierge"
+        and metadata.get("offer_id") == FOUNDING_OFFER_ID
+    )
+
+
+def validate_stripe_catalog() -> dict[str, Any]:
+    """Fail closed before Checkout can charge against a wrong catalog item."""
+    if not STRIPE_PRICE_ID or not STRIPE_PRODUCT_ID:
+        raise ValueError("Stripe catalog is not configured")
+    query = urllib.parse.urlencode([("expand[]", "product")])
+    price = stripe_request(
+        "prices/" + urllib.parse.quote(STRIPE_PRICE_ID) + "?" + query
+    )
+    product = price.get("product") or {}
+    product_id = product.get("id") if isinstance(product, dict) else product
+    price_metadata = price.get("metadata") or {}
+    product_metadata = (
+        (product.get("metadata") or {}) if isinstance(product, dict) else {}
+    )
+    if (
+        price.get("id") != STRIPE_PRICE_ID
+        or price.get("active") is not True
+        or price.get("type") != "one_time"
+        or price.get("currency") != FOUNDING_CURRENCY
+        or int(price.get("unit_amount") or 0) != FOUNDING_PRICE_CENTS
+        or product_id != STRIPE_PRODUCT_ID
+        or not isinstance(product, dict)
+        or product.get("active") is not True
+        or price_metadata.get("app") != "consierge"
+        or price_metadata.get("offer_id") != FOUNDING_OFFER_ID
+        or product_metadata.get("app") != "consierge"
+        or price.get("lookup_key") != STRIPE_PRICE_LOOKUP_KEY
+        or (STRIPE_LIVE_MODE_REQUIRED and price.get("livemode") is not True)
+    ):
+        raise ValueError("Stripe catalog does not match the founding offer")
+    return price
+
+
+def verify_stripe_signature(
+    raw: bytes,
+    signature_header: str,
+    secret: str,
+    *,
+    current_time: float | None = None,
+    tolerance: int = 300,
+) -> bool:
+    """Verify Stripe's timestamped v1 HMAC without adding an SDK dependency."""
+    if not secret or not signature_header:
+        return False
+    parts: dict[str, list[str]] = defaultdict(list)
+    for item in signature_header.split(","):
+        key, separator, value = item.strip().partition("=")
+        if separator:
+            parts[key].append(value)
+    try:
+        timestamp = int(parts["t"][0])
+    except (KeyError, ValueError, IndexError):
+        return False
+    now = time.time() if current_time is None else current_time
+    if abs(now - timestamp) > tolerance:
+        return False
+    expected = hmac.new(
+        secret.encode(), f"{timestamp}.".encode() + raw, hashlib.sha256
+    ).hexdigest()
+    return any(hmac.compare_digest(candidate, expected) for candidate in parts.get("v1", []))
+
+
+def record_stripe_payment(session: dict[str, Any]) -> tuple[bool, bool, str]:
+    """Validate and idempotently record one paid live Consierge Checkout Session."""
+    if session.get("object") != "checkout.session":
+        return False, False, "invalid_object"
+    if session.get("mode") != "payment" or session.get("status") != "complete":
+        return False, False, "session_incomplete"
+    if session.get("payment_status") != "paid":
+        return False, False, "payment_pending"
+    metadata = session.get("metadata") or {}
+    if metadata.get("app") != "consierge":
+        return False, False, "app_mismatch"
+    user_id = str(metadata.get("user_id") or "")
+    if not user_id or session.get("client_reference_id") != user_id:
+        return False, False, "owner_mismatch"
+    if metadata.get("offer_id") != FOUNDING_OFFER_ID:
+        return False, False, "offer_mismatch"
+    if not STRIPE_PRICE_ID or metadata.get("price_id") != STRIPE_PRICE_ID:
+        return False, False, "price_mismatch"
+    line_items = session.get("line_items") or {}
+    items = line_items.get("data") or []
+    if line_items.get("has_more") or len(items) != 1:
+        return False, False, "line_items_mismatch"
+    item = items[0]
+    price = item.get("price") or {}
+    product = price.get("product")
+    product_id = product.get("id") if isinstance(product, dict) else product
+    price_metadata = price.get("metadata") or {}
+    if (
+        price.get("id") != STRIPE_PRICE_ID
+        or not STRIPE_PRODUCT_ID
+        or product_id != STRIPE_PRODUCT_ID
+        or price.get("currency") != FOUNDING_CURRENCY
+        or int(price.get("unit_amount") or 0) != FOUNDING_PRICE_CENTS
+        or price.get("type") != "one_time"
+        or int(item.get("quantity") or 0) != 1
+        or int(item.get("amount_total") or 0) != FOUNDING_PRICE_CENTS
+        or price_metadata.get("app") != "consierge"
+        or price_metadata.get("offer_id") != FOUNDING_OFFER_ID
+        or price.get("lookup_key") != STRIPE_PRICE_LOOKUP_KEY
+    ):
+        return False, False, "catalog_mismatch"
+    try:
+        amount_cents = int(session.get("amount_total"))
+    except (TypeError, ValueError):
+        return False, False, "amount_missing"
+    currency = str(session.get("currency") or "").lower()
+    if amount_cents != FOUNDING_PRICE_CENTS or currency != FOUNDING_CURRENCY:
+        return False, False, "amount_mismatch"
+    livemode = session.get("livemode") is True
+    if STRIPE_LIVE_MODE_REQUIRED and not livemode:
+        return False, False, "test_payment_rejected"
+    session_id = str(session.get("id") or "")
+    if not session_id.startswith("cs_"):
+        return False, False, "session_missing"
+    customer = session.get("customer")
+    customer_reference = customer.get("id") if isinstance(customer, dict) else customer
+    payment_intent = session.get("payment_intent")
+    payment_intent_reference = (
+        payment_intent.get("id") if isinstance(payment_intent, dict) else payment_intent
+    )
+    starts = datetime.now(timezone.utc)
+    ends = starts + timedelta(days=90)
+    with connect_db() as db:
+        if not db.execute("SELECT 1 FROM users WHERE id=?", (user_id,)).fetchone():
+            return False, False, "user_missing"
+        cursor = db.execute(
+            "INSERT OR IGNORE INTO payments("
+            "user_id,provider,provider_reference,amount_cents,currency,status,offer_id,livemode,"
+            "customer_reference,payment_intent_reference,created_at"
+            ") VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                user_id,
+                "stripe",
+                session_id,
+                amount_cents,
+                currency,
+                "paid",
+                FOUNDING_OFFER_ID,
+                int(livemode),
+                customer_reference,
+                payment_intent_reference,
+                now_iso(),
+            ),
+        )
+        inserted = cursor.rowcount == 1
+        entitlement = db.execute(
+            "INSERT OR IGNORE INTO entitlements("
+            "user_id,offer_id,source_payment_reference,status,starts_at,ends_at,created_at,updated_at"
+            ") VALUES(?,?,?,?,?,?,?,?)",
+            (
+                user_id,
+                FOUNDING_OFFER_ID,
+                session_id,
+                "active",
+                starts.isoformat(timespec="seconds"),
+                ends.isoformat(timespec="seconds"),
+                now_iso(),
+                now_iso(),
+            ),
+        )
+        entitlement_created = entitlement.rowcount == 1
+        if inserted:
+            db.execute(
+                "INSERT INTO events(user_id,event_type,details,created_at) VALUES(?,?,?,?)",
+                (
+                    user_id,
+                    "payment_completed",
+                    safe_json(
+                        {
+                            "provider": "stripe",
+                            "offer": FOUNDING_OFFER_ID,
+                            "amount_cents": amount_cents,
+                            "currency": currency,
+                            "livemode": livemode,
+                        }
+                    ),
+                    now_iso(),
+                ),
+            )
+    return (
+        True,
+        inserted or entitlement_created,
+        "paid" if inserted else "already_recorded",
+    )
+
+
+def stripe_id(value: Any) -> str:
+    if isinstance(value, dict):
+        return str(value.get("id") or "")
+    return str(value or "")
+
+
+def reconcile_stripe_adjustment(
+    event_type: str, stripe_object: dict[str, Any]
+) -> tuple[bool, str]:
+    """Apply signed refund/dispute state to revenue and access atomically."""
+    payment_intent_id = stripe_id(stripe_object.get("payment_intent"))
+    if not payment_intent_id:
+        return False, "unmatched"
+    livemode = stripe_object.get("livemode") is True
+    if STRIPE_LIVE_MODE_REQUIRED and not livemode:
+        return False, "test_event_ignored"
+    with connect_db() as db:
+        payment = db.execute(
+            "SELECT * FROM payments WHERE provider='stripe' "
+            "AND payment_intent_reference=? AND livemode=1 LIMIT 1",
+            (payment_intent_id,),
+        ).fetchone()
+        if not payment:
+            return False, "unmatched"
+        user_id = payment["user_id"]
+        offer_id = payment["offer_id"] or FOUNDING_OFFER_ID
+        event_details: dict[str, Any] = {
+            "provider": "stripe",
+            "offer": offer_id,
+        }
+        if event_type == "charge.refunded":
+            if stripe_object.get("object") != "charge":
+                return False, "invalid_object"
+            try:
+                incoming_refunded_cents = min(
+                    int(stripe_object.get("amount_refunded") or 0),
+                    int(payment["amount_cents"]),
+                )
+            except (TypeError, ValueError):
+                return False, "invalid_refund"
+            if str(stripe_object.get("currency") or "").lower() != payment["currency"]:
+                return False, "invalid_refund"
+            refunded_cents = max(
+                int(payment["refunded_cents"] or 0), incoming_refunded_cents
+            )
+            if refunded_cents <= 0:
+                return True, "no_refund"
+            fully_refunded = refunded_cents >= int(payment["amount_cents"])
+            payment_status = "refunded" if fully_refunded else "partially_refunded"
+            db.execute(
+                "UPDATE payments SET refunded_cents=?,status=? WHERE id=?",
+                (refunded_cents, payment_status, payment["id"]),
+            )
+            if fully_refunded:
+                db.execute(
+                    "UPDATE entitlements SET status='revoked',updated_at=? "
+                    "WHERE user_id=? AND offer_id=?",
+                    (now_iso(), user_id, offer_id),
+                )
+            event_details.update(
+                {"refunded_cents": refunded_cents, "full": fully_refunded}
+            )
+            audit_type = "payment_refunded"
+            result = payment_status
+        elif event_type.startswith("charge.dispute."):
+            if stripe_object.get("object") != "dispute":
+                return False, "invalid_object"
+            dispute_status = str(stripe_object.get("status") or "")
+            dispute_id = stripe_id(stripe_object.get("id"))
+            resolved_for_merchant = dispute_status in (
+                "won",
+                "prevented",
+                "warning_closed",
+            )
+            if resolved_for_merchant:
+                refunded_cents = int(payment["refunded_cents"] or 0)
+                fully_refunded = refunded_cents >= int(payment["amount_cents"])
+                restored_status = (
+                    "refunded"
+                    if fully_refunded
+                    else "partially_refunded"
+                    if refunded_cents > 0
+                    else "paid"
+                )
+                db.execute(
+                    "UPDATE payments SET disputed=0,dispute_reference=?,status=? WHERE id=?",
+                    (dispute_id or None, restored_status, payment["id"]),
+                )
+                if not fully_refunded:
+                    db.execute(
+                        "UPDATE entitlements SET status=CASE WHEN ends_at>? THEN 'active' ELSE 'expired' END,"
+                        "updated_at=? WHERE user_id=? AND offer_id=? AND status='revoked'",
+                        (now_iso(), now_iso(), user_id, offer_id),
+                    )
+                result = "dispute_resolved"
+            else:
+                db.execute(
+                    "UPDATE payments SET disputed=1,dispute_reference=?,status='disputed' "
+                    "WHERE id=?",
+                    (dispute_id or None, payment["id"]),
+                )
+                db.execute(
+                    "UPDATE entitlements SET status='revoked',updated_at=? "
+                    "WHERE user_id=? AND offer_id=?",
+                    (now_iso(), user_id, offer_id),
+                )
+                result = "disputed"
+            event_details.update(
+                {"dispute_status": dispute_status, "resolved": resolved_for_merchant}
+            )
+            audit_type = "payment_dispute_updated"
+        else:
+            return False, "ignored"
+        db.execute(
+            "INSERT INTO events(user_id,event_type,details,created_at) VALUES(?,?,?,?)",
+            (user_id, audit_type, safe_json(event_details), now_iso()),
+        )
+    return True, result
 
 
 def live_weather(location: str) -> dict[str, Any]:
@@ -435,23 +867,52 @@ def agentphone_request(path: str, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def sign_oauth_state(user_id: str, provider: str) -> str:
-    payload = f"{user_id}|{provider}|{int(time.time())}"
+    issued_at = int(time.time())
+    nonce = secrets.token_urlsafe(24)
+    payload = f"{user_id}|{provider}|{issued_at}|{nonce}"
     signature = hmac.new(APP_SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
-    return base64.urlsafe_b64encode(f"{payload}|{signature}".encode()).decode().rstrip("=")
+    state = base64.urlsafe_b64encode(f"{payload}|{signature}".encode()).decode().rstrip("=")
+    with connect_db() as db:
+        db.execute(
+            "INSERT INTO oauth_states(state_hash,user_id,provider,expires_at,created_at) "
+            "VALUES(?,?,?,?,?)",
+            (
+                hashlib.sha256(state.encode()).hexdigest(),
+                user_id,
+                provider,
+                issued_at + 900,
+                now_iso(),
+            ),
+        )
+        db.execute("DELETE FROM oauth_states WHERE expires_at < ?", (issued_at,))
+    return state
 
 
 def verify_oauth_state(state: str, provider: str) -> str | None:
     try:
         padded = state + "=" * (-len(state) % 4)
         raw = base64.urlsafe_b64decode(padded).decode()
-        user_id, state_provider, stamp, signature = raw.split("|", 3)
-        payload = f"{user_id}|{state_provider}|{stamp}"
+        user_id, state_provider, stamp, nonce, signature = raw.split("|", 4)
+        payload = f"{user_id}|{state_provider}|{stamp}|{nonce}"
         expected = hmac.new(
             APP_SECRET.encode(), payload.encode(), hashlib.sha256
         ).hexdigest()
         if not hmac.compare_digest(expected, signature):
             return None
-        if state_provider != provider or time.time() - int(stamp) > 900:
+        if state_provider != provider or abs(time.time() - int(stamp)) > 900:
+            return None
+        with connect_db() as db:
+            consumed = db.execute(
+                "DELETE FROM oauth_states WHERE state_hash=? AND user_id=? "
+                "AND provider=? AND expires_at>=?",
+                (
+                    hashlib.sha256(state.encode()).hexdigest(),
+                    user_id,
+                    provider,
+                    int(time.time()),
+                ),
+            )
+        if consumed.rowcount != 1:
             return None
         return user_id
     except Exception:
@@ -539,6 +1000,28 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return user
 
+    def has_active_entitlement(self, user_id: str) -> bool:
+        with connect_db() as db:
+            return bool(
+                db.execute(
+                    "SELECT 1 FROM entitlements WHERE user_id=? AND offer_id=? "
+                    "AND status='active' AND ends_at>? LIMIT 1",
+                    (user_id, FOUNDING_OFFER_ID, now_iso()),
+                ).fetchone()
+            )
+
+    def require_active_entitlement(self, user: sqlite3.Row) -> bool:
+        if self.has_active_entitlement(user["id"]):
+            return True
+        self.json_response(
+            HTTPStatus.PAYMENT_REQUIRED,
+            {
+                "error": "Founding access is required for ongoing private service",
+                "code": "founding_access_required",
+            },
+        )
+        return False
+
     def session_cookie(self, token: str) -> str:
         return (
             f"{COOKIE_NAME}={token}; Path=/consierge/; Max-Age={SESSION_TTL}; "
@@ -555,10 +1038,16 @@ class Handler(BaseHTTPRequestHandler):
                 )
             ]
             paid = db.execute(
-                "SELECT COALESCE(SUM(amount_cents),0) total FROM payments "
-                "WHERE user_id=? AND status='paid'",
+                "SELECT COALESCE(SUM(CASE WHEN disputed=0 AND amount_cents>refunded_cents "
+                "THEN amount_cents-refunded_cents ELSE 0 END),0) total FROM payments "
+                "WHERE user_id=? AND livemode=1",
                 (user["id"],),
             ).fetchone()["total"]
+            entitlement = db.execute(
+                "SELECT offer_id,status,starts_at,ends_at FROM entitlements "
+                "WHERE user_id=? AND offer_id=? LIMIT 1",
+                (user["id"], FOUNDING_OFFER_ID),
+            ).fetchone()
         return {
             "id": user["id"],
             "name": user["name"],
@@ -569,10 +1058,22 @@ class Handler(BaseHTTPRequestHandler):
             "phone": user["phone"],
             "integrations": integrations,
             "paid_cents": paid,
+            "founding_access": self.entitlement_payload(entitlement),
             "call_available": bool(
-                AGENTPHONE_API_KEY and AGENTPHONE_AGENT_ID and AGENTPHONE_NUMBER_ID
+                AGENTPHONE_API_KEY
+                and AGENTPHONE_AGENT_ID
+                and AGENTPHONE_NUMBER_ID
+                and self.has_active_entitlement(user["id"])
             ),
         }
+
+    def entitlement_payload(self, entitlement: sqlite3.Row | None) -> dict[str, Any] | None:
+        if not entitlement:
+            return None
+        payload = dict(entitlement)
+        if payload.get("status") == "active" and payload.get("ends_at", "") <= now_iso():
+            payload["status"] = "expired"
+        return payload
 
     def do_OPTIONS(self) -> None:
         self.send_response(HTTPStatus.NO_CONTENT)
@@ -609,6 +1110,9 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path.rstrip("/") or "/"
         if path == "/agentphone/webhook":
             self.handle_agentphone_webhook()
+            return
+        if path == "/stripe/webhook":
+            self.handle_stripe_webhook()
             return
         if self.rate_limited(path, 40, 60):
             self.json_response(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Please slow down"})
@@ -758,6 +1262,8 @@ class Handler(BaseHTTPRequestHandler):
     def handle_brief(self, data: dict[str, Any]) -> None:
         user = self.require_user()
         if not user:
+            return
+        if user["activated_at"] and not self.require_active_entitlement(user):
             return
         request = str(data.get("request") or data.get("prompt") or "").strip()[:1200]
         location = str(data.get("location", "")).strip()[:100]
@@ -941,17 +1447,26 @@ class Handler(BaseHTTPRequestHandler):
         provider = (query.get("provider") or [""])[0].lower()
         state = (query.get("state") or [""])[0]
         user_id = verify_oauth_state(state, provider)
-        connected_id = (
+        callback_connected_id = (
             (query.get("connectedAccountId") or query.get("connected_account_id") or [""])[0]
         )
         if not user_id or provider not in COMPOSIO_AUTH_CONFIGS:
             self.redirect(PUBLIC_BASE_URL + "?connection=invalid")
             return
-        if not connected_id and COMPOSIO_API_KEY:
+        connected_id = ""
+        auth_config = COMPOSIO_AUTH_CONFIGS.get(provider, "")
+        if COMPOSIO_API_KEY and auth_config:
             try:
                 listed = external_json(
                     "https://backend.composio.dev/api/v3/connected_accounts?"
-                    + urllib.parse.urlencode({"user_ids": user_id, "limit": 100}),
+                    + urllib.parse.urlencode(
+                        {
+                            "user_ids": user_id,
+                            "auth_config_ids": auth_config,
+                            "statuses": "ACTIVE",
+                            "limit": 100,
+                        }
+                    ),
                     headers={"x-api-key": COMPOSIO_API_KEY},
                 )
                 toolkit = COMPOSIO_TOOLKITS.get(provider)
@@ -960,12 +1475,18 @@ class Handler(BaseHTTPRequestHandler):
                         item
                         for item in listed.get("items", [])
                         if item.get("status") == "ACTIVE"
+                        and item.get("user_id") == user_id
+                        and (item.get("auth_config") or {}).get("id") == auth_config
                         and (
                             (item.get("toolkit") or {}).get("slug")
                             if isinstance(item.get("toolkit"), dict)
                             else item.get("toolkit")
                         )
                         == toolkit
+                        and (
+                            not callback_connected_id
+                            or item.get("id") == callback_connected_id
+                        )
                     ),
                     None,
                 )
@@ -996,6 +1517,8 @@ class Handler(BaseHTTPRequestHandler):
                 HTTPStatus.BAD_REQUEST,
                 {"error": "Create your first live briefing before requesting a call"},
             )
+            return
+        if not self.require_active_entitlement(user):
             return
         phone = normalize_phone(str(data.get("phone") or user["phone"] or ""))
         if not phone:
@@ -1129,23 +1652,34 @@ class Handler(BaseHTTPRequestHandler):
                 {"text": "This private line does not recognize the caller. Please use the Consierge app first.", "hangup": True},
             )
             return
+        if not self.has_active_entitlement(user["id"]):
+            self.json_response(
+                HTTPStatus.OK,
+                {
+                    "text": "Your private-service access is not active. Please renew in the Consierge app.",
+                    "hangup": True,
+                },
+            )
+            return
         transcript = str(data.get("transcript", "")).strip()
         if not transcript:
             self.json_response(HTTPStatus.OK, {"text": "I didn't catch that. Please say it once more."})
             return
         with connect_db() as db:
-            history = [
-                row["response"]
-                for row in db.execute(
-                    "SELECT response FROM briefings WHERE user_id=? ORDER BY created_at DESC LIMIT 2",
-                    (user["id"],),
-                )
-            ]
+            recent = db.execute(
+                "SELECT response,location FROM briefings WHERE user_id=? "
+                "ORDER BY created_at DESC LIMIT 2",
+                (user["id"],),
+            ).fetchall()
+        history = [row["response"] for row in recent]
+        last_location = next(
+            (row["location"] for row in recent if row["location"]), ""
+        )
         reply, hermes_used = hermes_brief(
             user["id"],
             user["name"],
             "On a live phone call, the client just said: " + transcript[:1000],
-            {},
+            live_weather(last_location),
             history,
             composio_context(user["id"]),
         )
@@ -1156,11 +1690,166 @@ class Handler(BaseHTTPRequestHandler):
         )
         self.json_response(HTTPStatus.OK, {"text": reply})
 
+    def handle_stripe_webhook(self) -> None:
+        try:
+            raw = self.raw_body()
+        except ValueError:
+            self.json_response(HTTPStatus.BAD_REQUEST, {"error": "Invalid request"})
+            return
+        if not verify_stripe_signature(
+            raw,
+            self.headers.get("Stripe-Signature", ""),
+            STRIPE_WEBHOOK_SECRET,
+        ):
+            self.json_response(HTTPStatus.UNAUTHORIZED, {"error": "Invalid signature"})
+            return
+        try:
+            event = json.loads(raw.decode())
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self.json_response(HTTPStatus.BAD_REQUEST, {"error": "Invalid payload"})
+            return
+        event_id = str(event.get("id") or "")
+        if not event_id.startswith("evt_"):
+            self.json_response(HTTPStatus.BAD_REQUEST, {"error": "Invalid event"})
+            return
+        webhook_key = "stripe:" + event_id
+        with connect_db() as db:
+            if db.execute(
+                "SELECT 1 FROM processed_webhooks WHERE webhook_id=?", (webhook_key,)
+            ).fetchone():
+                self.json_response(HTTPStatus.OK, {"ok": True, "duplicate": True})
+                return
+
+        event_type = str(event.get("type") or "")
+        session = ((event.get("data") or {}).get("object") or {})
+        paid = False
+        inserted = False
+        result = "ignored"
+        if event_type in (
+            "checkout.session.completed",
+            "checkout.session.async_payment_succeeded",
+        ):
+            metadata = session.get("metadata") or {}
+            if metadata.get("app") == "consierge":
+                if not all(
+                    (
+                        STRIPE_SECRET_KEY,
+                        STRIPE_WEBHOOK_SECRET,
+                        STRIPE_PRODUCT_ID,
+                        STRIPE_PRICE_ID,
+                    )
+                ):
+                    self.json_response(
+                        HTTPStatus.SERVICE_UNAVAILABLE,
+                        {"error": "Stripe fulfillment is not configured"},
+                    )
+                    return
+                try:
+                    session = retrieve_stripe_checkout_session(
+                        str(session.get("id") or "")
+                    )
+                    paid, inserted, result = record_stripe_payment(session)
+                except Exception:
+                    self.json_response(
+                        HTTPStatus.BAD_GATEWAY,
+                        {"error": "Could not verify Checkout Session"},
+                    )
+                    return
+                if not paid and result != "payment_pending":
+                    self.json_response(
+                        HTTPStatus.UNPROCESSABLE_ENTITY,
+                        {"error": "Checkout Session did not match the offer"},
+                    )
+                    return
+        elif event_type == "checkout.session.async_payment_failed":
+            metadata = session.get("metadata") or {}
+            if metadata.get("app") == "consierge":
+                result = "payment_failed"
+                user_id = str(metadata.get("user_id") or "")
+                with connect_db() as db:
+                    user_exists = bool(
+                        user_id
+                        and db.execute(
+                            "SELECT 1 FROM users WHERE id=?", (user_id,)
+                        ).fetchone()
+                    )
+                log_event(
+                    "payment_failed",
+                    user_id=user_id if user_exists else None,
+                    details={"provider": "stripe", "offer": FOUNDING_OFFER_ID},
+                )
+        elif event_type == "charge.refunded" or event_type.startswith(
+            "charge.dispute."
+        ):
+            try:
+                authoritative_adjustment = retrieve_stripe_adjustment(
+                    event_type, session
+                )
+                matched, result = reconcile_stripe_adjustment(
+                    event_type, authoritative_adjustment
+                )
+                payment_intent_id = stripe_id(
+                    authoritative_adjustment.get("payment_intent")
+                )
+                if not matched and is_consierge_payment_intent(payment_intent_id):
+                    self.json_response(
+                        HTTPStatus.CONFLICT,
+                        {"error": "Payment state is not ready for reconciliation"},
+                    )
+                    return
+            except Exception:
+                self.json_response(
+                    HTTPStatus.BAD_GATEWAY,
+                    {"error": "Could not reconcile payment state"},
+                )
+                return
+
+        with connect_db() as db:
+            db.execute(
+                "INSERT OR IGNORE INTO processed_webhooks(webhook_id,created_at) VALUES(?,?)",
+                (webhook_key, now_iso()),
+            )
+        self.json_response(
+            HTTPStatus.OK,
+            {"ok": True, "paid": paid, "recorded": inserted, "status": result},
+        )
+
     def handle_checkout(self) -> None:
         user = self.require_user()
         if not user:
             return
-        if DODO_CHECKOUT_URL:
+        with connect_db() as db:
+            prior_payment = db.execute(
+                "SELECT status,amount_cents,refunded_cents,disputed FROM payments "
+                "WHERE user_id=? AND offer_id=? AND livemode=1 ORDER BY id DESC LIMIT 1",
+                (user["id"], FOUNDING_OFFER_ID),
+            ).fetchone()
+        if (
+            prior_payment
+            and not prior_payment["disputed"]
+            and prior_payment["status"] in ("paid", "partially_refunded")
+            and prior_payment["amount_cents"] > prior_payment["refunded_cents"]
+        ):
+            self.json_response(
+                HTTPStatus.OK,
+                {
+                    "ok": True,
+                    "paid": True,
+                    "status": "complete",
+                    "message": "Your founding access is already confirmed.",
+                },
+            )
+            return
+        if prior_payment:
+            self.json_response(
+                HTTPStatus.CONFLICT,
+                {
+                    "error": "This founding-access purchase needs a manual review before it can be renewed",
+                    "code": "manual_review_required",
+                },
+            )
+            return
+        if not STRIPE_SECRET_KEY and DODO_CHECKOUT_URL:
             log_event("checkout_started", user_id=user["id"], details={"provider": "dodo"})
             self.json_response(HTTPStatus.OK, {"redirect_url": DODO_CHECKOUT_URL, "url": DODO_CHECKOUT_URL})
             return
@@ -1179,25 +1868,50 @@ class Handler(BaseHTTPRequestHandler):
                 },
             )
             return
-        auth = base64.b64encode(f"{STRIPE_SECRET_KEY}:".encode()).decode()
+        if not all(
+            (
+                STRIPE_WEBHOOK_SECRET,
+                STRIPE_PRODUCT_ID,
+                STRIPE_PRICE_ID,
+            )
+        ):
+            self.json_response(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {"error": "The secure founding-access checkout is being configured"},
+            )
+            return
         try:
-            result = external_json(
-                "https://api.stripe.com/v1/checkout/sessions",
+            validate_stripe_catalog()
+        except Exception:
+            self.json_response(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {"error": "The founding-access catalog could not be verified"},
+            )
+            return
+        try:
+            result = stripe_request(
+                "checkout/sessions",
                 method="POST",
-                headers={"Authorization": f"Basic {auth}"},
                 form={
                     "mode": "payment",
                     "success_url": PUBLIC_BASE_URL + "?checkout=success&session_id={CHECKOUT_SESSION_ID}",
                     "cancel_url": PUBLIC_BASE_URL + "?checkout=cancelled",
                     "customer_email": user["email"],
+                    "customer_creation": "always",
                     "client_reference_id": user["id"],
+                    "metadata[app]": "consierge",
                     "metadata[user_id]": user["id"],
-                    "line_items[0][price_data][currency]": FOUNDING_CURRENCY,
-                    "line_items[0][price_data][unit_amount]": FOUNDING_PRICE_CENTS,
-                    "line_items[0][price_data][product_data][name]": "Consierge Founding Access",
-                    "line_items[0][price_data][product_data][description]": "90-day access to the private Consierge beta",
+                    "metadata[offer_id]": FOUNDING_OFFER_ID,
+                    "metadata[price_id]": STRIPE_PRICE_ID,
+                    "payment_intent_data[metadata][app]": "consierge",
+                    "payment_intent_data[metadata][user_id]": user["id"],
+                    "payment_intent_data[metadata][offer_id]": FOUNDING_OFFER_ID,
+                    "line_items[0][price]": STRIPE_PRICE_ID,
                     "line_items[0][quantity]": 1,
                 },
+                idempotency_key=(
+                    f"consierge:v1:{FOUNDING_OFFER_ID}:{user['id']}"
+                ),
             )
             log_event("checkout_started", user_id=user["id"], details={"provider": "stripe"})
             self.json_response(HTTPStatus.OK, {"redirect_url": result["url"], "url": result["url"]})
@@ -1212,32 +1926,15 @@ class Handler(BaseHTTPRequestHandler):
         if not session_id or not STRIPE_SECRET_KEY:
             self.json_response(HTTPStatus.BAD_REQUEST, {"error": "Invalid checkout session"})
             return
-        auth = base64.b64encode(f"{STRIPE_SECRET_KEY}:".encode()).decode()
         try:
-            result = external_json(
-                "https://api.stripe.com/v1/checkout/sessions/" + urllib.parse.quote(session_id),
-                headers={"Authorization": f"Basic {auth}"},
-            )
+            result = retrieve_stripe_checkout_session(session_id)
             if result.get("client_reference_id") != user["id"]:
                 raise ValueError("Checkout owner mismatch")
-            paid = result.get("payment_status") == "paid"
-            if paid:
-                with connect_db() as db:
-                    db.execute(
-                        "INSERT OR IGNORE INTO payments(user_id,provider,provider_reference,amount_cents,currency,status,created_at) "
-                        "VALUES(?,?,?,?,?,?,?)",
-                        (
-                            user["id"],
-                            "stripe",
-                            session_id,
-                            int(result.get("amount_total") or 0),
-                            result.get("currency") or FOUNDING_CURRENCY,
-                            "paid",
-                            now_iso(),
-                        ),
-                    )
-                log_event("payment_completed", user_id=user["id"], details={"provider": "stripe"})
-            self.json_response(HTTPStatus.OK, {"paid": paid})
+            paid, inserted, status = record_stripe_payment(result)
+            self.json_response(
+                HTTPStatus.OK,
+                {"paid": paid, "recorded": inserted, "status": status},
+            )
         except Exception:
             self.json_response(HTTPStatus.BAD_GATEWAY, {"error": "Could not verify payment"})
 
@@ -1256,10 +1953,18 @@ class Handler(BaseHTTPRequestHandler):
                     "SELECT COUNT(*) n FROM integrations WHERE status='connected'"
                 ).fetchone()["n"],
                 "payments": db.execute(
-                    "SELECT COUNT(*) n FROM payments WHERE status='paid'"
+                    "SELECT COUNT(*) n FROM payments WHERE livemode=1 AND disputed=0 "
+                    "AND status IN ('paid','partially_refunded') AND amount_cents>refunded_cents"
                 ).fetchone()["n"],
                 "revenue_cents": db.execute(
-                    "SELECT COALESCE(SUM(amount_cents),0) n FROM payments WHERE status='paid'"
+                    "SELECT COALESCE(SUM(CASE WHEN disputed=0 AND amount_cents>refunded_cents "
+                    "THEN amount_cents-refunded_cents ELSE 0 END),0) n FROM payments "
+                    "WHERE livemode=1"
+                ).fetchone()["n"],
+                "active_founding_access": db.execute(
+                    "SELECT COUNT(*) n FROM entitlements WHERE offer_id=? "
+                    "AND status='active' AND ends_at>?",
+                    (FOUNDING_OFFER_ID, now_iso()),
                 ).fetchone()["n"],
                 "unique_visitors": db.execute(
                     "SELECT COUNT(DISTINCT anonymous_id) n FROM events "
@@ -1269,7 +1974,8 @@ class Handler(BaseHTTPRequestHandler):
             recent = db.execute(
                 "SELECT e.event_type,e.created_at,u.email FROM events e "
                 "LEFT JOIN users u ON u.id=e.user_id "
-                "WHERE e.event_type IN ('account_created','first_use','integration_connected','payment_completed') "
+                "WHERE e.event_type IN ('account_created','first_use','integration_connected',"
+                "'payment_completed','payment_refunded','payment_dispute_updated') "
                 "ORDER BY e.id DESC LIMIT 12"
             ).fetchall()
         log_event("proof_viewed", details={"public": True})
@@ -1289,6 +1995,7 @@ class Handler(BaseHTTPRequestHandler):
                 "definitions": {
                     "activated_signups": "Account plus first completed situational briefing",
                     "revenue": "Server-verified paid checkout sessions only",
+                    "active_founding_access": "Paid 90-day entitlements that have not expired",
                     "privacy": "Public proof masks account identities",
                 },
             },

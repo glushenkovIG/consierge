@@ -163,6 +163,7 @@
     const hour = new Date().getHours();
     $("#day-part").textContent = hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
     if (state.user?.phone && !$("#call-phone").value) $("#call-phone").value = state.user.phone;
+    $("#admin-link").hidden = !state.user?.is_admin;
     updateCallPanel();
   }
 
@@ -908,6 +909,26 @@
     $("#refresh-events").addEventListener("click", loadEvents);
     $("#refresh-calls").addEventListener("click", loadCalls);
     $("#daily-call-toggle").addEventListener("click", toggleDailyCall);
+    $("#delete-account").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      if (button.dataset.armed !== "true") {
+        button.dataset.armed = "true";
+        button.textContent = "Press again to permanently delete";
+        window.setTimeout(() => {
+          button.dataset.armed = "false";
+          button.textContent = "Delete my account";
+        }, 6000);
+        return;
+      }
+      try {
+        const data = await api("account/delete", { method: "POST", body: "{}" });
+        toast(data.message || "Account deleted.", "success", 6000);
+        state.user = null;
+        window.setTimeout(() => window.location.reload(), 1200);
+      } catch (error) {
+        toast(error.message, "error", 7000);
+      }
+    });
     $("#logout-button").addEventListener("click", logout);
     $("#call-form").addEventListener("submit", (event) => {
       event.preventDefault();

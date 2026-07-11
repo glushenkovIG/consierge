@@ -3583,3 +3583,7 @@ button.setup-step {
 .metric-tile { background: rgba(255,255,255,.06); border-radius: 12px; padding: .8rem; text-align: center; }
 .metric-tile strong { display: block; font-size: 1.5rem; }
 .metric-tile small { opacity: .7; }
+
+.sidebar-logout.danger { color: #d98a8a; opacity: .75; font-size: .85rem; }
+.sidebar-logout.danger:hover { opacity: 1; }
+a.sidebar-logout { text-decoration: none; display: flex; align-items: center; gap: .5rem; }

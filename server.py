@@ -94,6 +94,13 @@ ELEVENLABS_TTS_URL = os.getenv(
 )
 VOICE_AUDIO_DIR = Path(os.getenv("CONSIERGE_AUDIO_DIR", str(DB_PATH.parent / "audio")))
 EVENING_CHECKIN_HOUR_UTC = int(os.getenv("EVENING_CHECKIN_HOUR_UTC", "18"))
+ADMIN_EMAILS = {
+    email.strip().lower()
+    for email in os.getenv(
+        "CONSIERGE_ADMIN_EMAILS", "ivan.glushenkov.data@gmail.com"
+    ).split(",")
+    if email.strip()
+}
 GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
 GOOGLE_OAUTH_CLIENT_SECRET = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
 GOOGLE_OAUTH_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -1508,6 +1515,7 @@ class Handler(BaseHTTPRequestHandler):
             "phone": user["phone"],
             "phone_verified": bool(user["phone_verified_at"]),
             "daily_call_hour_utc": user["daily_call_hour_utc"],
+            "is_admin": user["email"].lower() in ADMIN_EMAILS,
             "integrations": integrations,
             "paid_cents": paid,
             "founding_access": self.entitlement_payload(entitlement),
@@ -1618,6 +1626,8 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_phone_confirm(data)
         elif path == "/call/daily":
             self.handle_daily_call_setting(data)
+        elif path == "/account/delete":
+            self.handle_account_delete()
         else:
             self.json_response(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
@@ -1994,14 +2004,7 @@ class Handler(BaseHTTPRequestHandler):
         user = self.require_user()
         if not user:
             return
-        admins = {
-            email.strip().lower()
-            for email in os.getenv(
-                "CONSIERGE_ADMIN_EMAILS", "ivan.glushenkov.data@gmail.com"
-            ).split(",")
-            if email.strip()
-        }
-        if user["email"].lower() not in admins:
+        if user["email"].lower() not in ADMIN_EMAILS:
             self.json_response(HTTPStatus.NOT_FOUND, {"error": "Not found"})
             return
         with connect_db() as db:
@@ -2363,6 +2366,27 @@ class Handler(BaseHTTPRequestHandler):
         self.json_response(
             HTTPStatus.OK,
             {"ok": True, "message": message, "user": self.user_payload(refreshed)},
+        )
+
+    def handle_account_delete(self) -> None:
+        user = self.require_user()
+        if not user:
+            return
+        if user["email"].lower() in ADMIN_EMAILS:
+            self.json_response(
+                HTTPStatus.FORBIDDEN,
+                {"error": "Admin accounts cannot self-delete; remove the admin role first"},
+            )
+            return
+        with connect_db() as db:
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("DELETE FROM sessions WHERE user_id=?", (user["id"],))
+            db.execute("DELETE FROM users WHERE id=?", (user["id"],))
+        log_event("account_deleted", details={"email_domain": user["email"].partition("@")[2]})
+        self.json_response(
+            HTTPStatus.OK,
+            {"ok": True, "message": "Your account and all its data are deleted."},
+            cookie=f"{COOKIE_NAME}=; Path=/consierge/; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
         )
 
     def handle_daily_call_setting(self, data: dict[str, Any]) -> None:

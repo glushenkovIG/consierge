@@ -487,7 +487,7 @@ def record_stripe_payment(session: dict[str, Any]) -> tuple[bool, bool, str]:
         return False, False, "invalid_object"
     if session.get("mode") != "payment" or session.get("status") != "complete":
         return False, False, "session_incomplete"
-    if session.get("payment_status") != "paid":
+    if session.get("payment_status") not in ("paid", "no_payment_required"):
         return False, False, "payment_pending"
     metadata = session.get("metadata") or {}
     if metadata.get("app") != "consierge":
@@ -516,7 +516,8 @@ def record_stripe_payment(session: dict[str, Any]) -> tuple[bool, bool, str]:
         or int(price.get("unit_amount") or 0) != FOUNDING_PRICE_CENTS
         or price.get("type") != "one_time"
         or int(item.get("quantity") or 0) != 1
-        or int(item.get("amount_total") or 0) != FOUNDING_PRICE_CENTS
+        or int(item.get("amount_subtotal") or item.get("amount_total") or 0)
+        != FOUNDING_PRICE_CENTS
         or price_metadata.get("app") != "consierge"
         or price_metadata.get("offer_id") != FOUNDING_OFFER_ID
         or price.get("lookup_key") != STRIPE_PRICE_LOOKUP_KEY
@@ -526,9 +527,14 @@ def record_stripe_payment(session: dict[str, Any]) -> tuple[bool, bool, str]:
         amount_cents = int(session.get("amount_total"))
     except (TypeError, ValueError):
         return False, False, "amount_missing"
+    discount_cents = int(
+        (session.get("total_details") or {}).get("amount_discount") or 0
+    )
     currency = str(session.get("currency") or "").lower()
-    if amount_cents != FOUNDING_PRICE_CENTS or currency != FOUNDING_CURRENCY:
+    if amount_cents + discount_cents != FOUNDING_PRICE_CENTS or currency != FOUNDING_CURRENCY:
         return False, False, "amount_mismatch"
+    if session.get("payment_status") == "no_payment_required" and amount_cents != 0:
+        return False, False, "payment_pending"
     livemode = session.get("livemode") is True
     if STRIPE_LIVE_MODE_REQUIRED and not livemode:
         return False, False, "test_payment_rejected"
@@ -2739,6 +2745,7 @@ class Handler(BaseHTTPRequestHandler):
                     "metadata[user_id]": user["id"],
                     "metadata[offer_id]": FOUNDING_OFFER_ID,
                     "metadata[price_id]": STRIPE_PRICE_ID,
+                    "allow_promotion_codes": "true",
                     "payment_intent_data[metadata][app]": "consierge",
                     "payment_intent_data[metadata][user_id]": user["id"],
                     "payment_intent_data[metadata][offer_id]": FOUNDING_OFFER_ID,

@@ -1551,6 +1551,8 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_calls()
         elif path == "/admin/overview":
             self.handle_admin_overview()
+        elif path == "/metrics":
+            self.handle_metrics()
         elif path in ("/events", "/audit"):
             self.handle_events()
         elif path == "/briefing":
@@ -1923,6 +1925,70 @@ class Handler(BaseHTTPRequestHandler):
                 "created_at": row["created_at"],
             }
         self.json_response(HTTPStatus.OK, {"briefing": payload})
+
+    def handle_metrics(self) -> None:
+        user = self.require_user()
+        if not user:
+            return
+        week_ago = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(
+            timespec="seconds"
+        )
+        with connect_db() as db:
+            calls_total = db.execute(
+                "SELECT COUNT(DISTINCT call_id) n FROM call_turns WHERE user_id=?",
+                (user["id"],),
+            ).fetchone()["n"]
+            calls_week = db.execute(
+                "SELECT COUNT(DISTINCT call_id) n FROM call_turns "
+                "WHERE user_id=? AND created_at>=?",
+                (user["id"], week_ago),
+            ).fetchone()["n"]
+            briefings = db.execute(
+                "SELECT COUNT(*) n FROM briefings WHERE user_id=?", (user["id"],)
+            ).fetchone()["n"]
+            active_days = db.execute(
+                "SELECT COUNT(DISTINCT substr(created_at,1,10)) n FROM events "
+                "WHERE user_id=? AND created_at>=?",
+                (user["id"], (datetime.now(timezone.utc) - timedelta(days=30)).isoformat(timespec="seconds")),
+            ).fetchone()["n"]
+            connected = db.execute(
+                "SELECT COUNT(*) n FROM integrations WHERE user_id=? AND status='connected'",
+                (user["id"],),
+            ).fetchone()["n"]
+            entitlement = db.execute(
+                "SELECT ends_at FROM entitlements WHERE user_id=? AND offer_id=? "
+                "AND status='active' LIMIT 1",
+                (user["id"], FOUNDING_OFFER_ID),
+            ).fetchone()
+        days_left = None
+        if entitlement:
+            try:
+                ends = datetime.fromisoformat(entitlement["ends_at"])
+                days_left = max(0, (ends - datetime.now(timezone.utc)).days)
+            except ValueError:
+                pass
+        member_days = 0
+        try:
+            member_days = (
+                datetime.now(timezone.utc)
+                - datetime.fromisoformat(user["created_at"])
+            ).days
+        except ValueError:
+            pass
+        self.json_response(
+            HTTPStatus.OK,
+            {
+                "metrics": {
+                    "calls_total": calls_total,
+                    "calls_this_week": calls_week,
+                    "briefings": briefings,
+                    "active_days_30": active_days,
+                    "connected_services": connected,
+                    "access_days_left": days_left,
+                    "member_days": member_days,
+                }
+            },
+        )
 
     def handle_admin_overview(self) -> None:
         user = self.require_user()

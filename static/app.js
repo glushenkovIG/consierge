@@ -147,6 +147,7 @@
     if (scrollTop) window.scrollTo({ top: 0, behavior: "instant" });
     loadEvents();
     loadCalls();
+    loadMetrics();
     loadLatestBriefing();
   }
 
@@ -487,6 +488,35 @@
     } catch (error) {
       if (error.status !== 401) renderEvents([]);
     }
+  }
+
+  async function loadMetrics() {
+    if (!state.user) return;
+    try {
+      const data = await api("metrics");
+      const m = data.metrics || {};
+      const tiles = [
+        ["Calls, 7 days", m.calls_this_week],
+        ["Calls, all time", m.calls_total],
+        ["Briefings", m.briefings],
+        ["Active days / 30", m.active_days_30],
+        ["Connected sources", m.connected_services],
+        ["Access days left", m.access_days_left ?? "—"],
+      ];
+      const grid = $("#metrics-grid");
+      grid.replaceChildren();
+      tiles.forEach(([label, value]) => {
+        const tile = document.createElement("div");
+        tile.className = "metric-tile";
+        const v = document.createElement("strong");
+        v.textContent = value ?? 0;
+        const l = document.createElement("small");
+        l.textContent = label;
+        tile.append(v, l);
+        grid.append(tile);
+      });
+      $("#life-metrics").hidden = false;
+    } catch { /* metrics are decorative */ }
   }
 
   async function loadCalls() {

@@ -48,6 +48,12 @@ COMPOSIO_AUTH_CONFIGS = {
     "microsoft": os.getenv("COMPOSIO_MICROSOFT_AUTH_CONFIG_ID", ""),
 }
 COMPOSIO_TOOLKITS = {"google": "googlecalendar", "microsoft": "outlook"}
+# Extra connectors: "provider:toolkit:auth_config_id,..."
+for entry in os.getenv("COMPOSIO_EXTRA_CONNECTORS", "").split(","):
+    parts = entry.strip().split(":")
+    if len(parts) == 3 and all(parts):
+        COMPOSIO_AUTH_CONFIGS[parts[0].lower()] = parts[2]
+        COMPOSIO_TOOLKITS[parts[0].lower()] = parts[1]
 DODO_CHECKOUT_URL = os.getenv("DODO_CHECKOUT_URL", "")
 STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY", "")
 STRIPE_API_VERSION = os.getenv("STRIPE_API_VERSION", "2026-02-25.clover")
@@ -815,7 +821,17 @@ def composio_context(user_id: str) -> dict[str, Any]:
                 "top": 5,
                 "select": ["subject", "start", "end", "location", "isAllDay", "importance"],
             }
+        elif provider == "gmail":
+            tool = "GMAIL_FETCH_EMAILS"
+            arguments = {
+                "max_results": 5,
+                "query": "in:inbox newer_than:2d",
+                "include_payload": False,
+            }
         else:
+            # Connected but no fetch recipe yet: still name it so Hermes
+            # knows the source exists without inventing its contents.
+            context["sources"].append(f"{provider.title()} connected via Composio (context recipe pending)")
             continue
         try:
             result = external_json(
